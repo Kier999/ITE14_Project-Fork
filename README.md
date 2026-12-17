@@ -72,8 +72,6 @@ All CPU timings are measured with `clock()` and are reported as newly measured v
 
 ## Team roles
 
-## Team roles
-
 | Role | Member(s) | Responsibilities | Main files |
 |---|---|---|---|
 | A: Search Architect | Rohnahx Sajulga | Linear search, binary search, and the decision framework for when to use each | `src/search.c`, `tests/test_search.c` |
