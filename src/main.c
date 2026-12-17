@@ -139,6 +139,11 @@ static void binary_search_demo(Catalog *catalog)
     const Book *iterative;
     const Book *recursive;
 
+    if (catalog_sorted_field(catalog) != BOOK_FIELD_ID) {
+        puts("Sort by ID first (option 7).");
+        return;
+    } //k added
+
     key.integer_value = id;
     iterative = catalog_binary_search_iterative(catalog, BOOK_FIELD_ID, key, &ctx1);
     recursive = catalog_binary_search_recursive(catalog, BOOK_FIELD_ID, key, &ctx2);
@@ -203,6 +208,15 @@ int main(void)
         fprintf(stderr, "Could not allocate catalog.\n");
         return EXIT_FAILURE;
     }
+            if (scanf("%d", &choice) != 1) { //k added
+            break;
+        }
+                if (scanf("%d", &choice) != 1) {
+            if (feof(stdin)) break;
+            scanf("%*[^\n]");
+            puts("Please type a number.");
+            continue;
+        } //k added
 
     for (;;) {
         print_menu();
