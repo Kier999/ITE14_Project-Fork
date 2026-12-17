@@ -215,15 +215,30 @@ static void benchmark_hashing(void)
     fclose(csv);
 }
 
+/*
+ * Search break-even analysis.
+ *
+ * On an unsorted catalog we have two choices for answering q queries:
+ *   linear:        q * L        (no preparation)
+ *   sort + binary: S + q * B    (pay for one sort first)
+ * where L and B are the measured costs of one query and S is the measured
+ * cost of one sort. Binary search becomes cheaper once q > S / (L - B).
+ */
 static void benchmark_search_break_even(void)
 {
-    FILE *csv = fopen("search_break_even.csv", "w");
+    enum { SORT_RUNS = 40, LINEAR_QUERIES = 20000, BINARY_QUERIES = 1000000 };
+    const size_t length = 5000;
+    FILE *csv;
     Catalog *catalog = catalog_create();
-    size_t length = 5000;
-    size_t q;
+    SearchBenchmark benchmark;
+    SearchKey key;
+    CmpCtx ctx;
+    clock_t start;
+    clock_t sort_ticks = 0;
+    double linear_cost, binary_cost, sort_cost;
+    size_t i, q, run, found = 0;
 
     puts("\nMeasured linear/binary/search-sort break-even");
-    puts("queries\tlinear_CPU_seconds\tbinary_CPU_seconds\tsort_CPU_seconds\trecommended_strategy");
     if (catalog == NULL) {
         return;
     }
@@ -231,72 +246,92 @@ static void benchmark_search_break_even(void)
         catalog_destroy(catalog);
         return;
     }
-    if (csv != NULL) {
-        fprintf(csv, "queries,linear_cpu_seconds,binary_cpu_seconds,sort_cpu_seconds,recommended_strategy\n");
+    memset(&key, 0, sizeof(key));
+
+    /* Sort cost. Ordering by price first scrambles the IDs (untimed), so
+       every timed run sorts unsorted data. Includes the hash rebuild,
+       because catalog_sort() always does it. */
+    for (run = 0; run < SORT_RUNS; ++run) {
+        bool ok;
+        if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_MERGE_RECURSIVE, &ctx)) {
+            catalog_destroy(catalog);
+            return;
+        }
+        start = clock();
+        ok = catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx);
+        sort_ticks += clock() - start;
+        if (!ok) {
+            catalog_destroy(catalog);
+            return;
+        }
+    }
+    sort_cost = (double)sort_ticks / CLOCKS_PER_SEC / SORT_RUNS;
+
+    /* Binary search cost, on the catalog that is now sorted by ID. */
+    start = clock();
+    for (i = 0; i < BINARY_QUERIES; ++i) {
+        key.integer_value = (int)((i * 7919u) % length) + 1;
+        found += catalog_binary_search_iterative(catalog, BOOK_FIELD_ID,
+                                                 key, &ctx) != NULL;
+    }
+    binary_cost = (double)(clock() - start) / CLOCKS_PER_SEC / BINARY_QUERIES;
+
+    /* Linear search cost, on an unsorted catalog. */
+    if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_MERGE_RECURSIVE, &ctx)) {
+        catalog_destroy(catalog);
+        return;
+    }
+    start = clock();
+    for (i = 0; i < LINEAR_QUERIES; ++i) {
+        key.integer_value = (int)((i * 7919u) % length) + 1;
+        found += catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx) != NULL;
+    }
+    linear_cost = (double)(clock() - start) / CLOCKS_PER_SEC / LINEAR_QUERIES;
+
+    if (found != (size_t)BINARY_QUERIES + LINEAR_QUERIES) {
+        fprintf(stderr, "Search benchmark error: some keys were not found\n");
+        catalog_destroy(catalog);
+        return;
     }
 
-    for (q = 1; q <= 128; q *= 2) {
-        CmpCtx ctx;
-        SearchKey key;
-        SearchBenchmark benchmark;
-        double linear_total = 0.0;
-        double binary_total = 0.0;
-        double sort_total = 0.0;
-        size_t run;
+    printf("catalog size:            %zu books\n", length);
+    printf("one sort (avg of %d):    %.3f microseconds\n", SORT_RUNS, sort_cost * 1e6);
+    printf("one linear search (avg): %.3f microseconds\n", linear_cost * 1e6);
+    printf("one binary search (avg): %.3f microseconds\n", binary_cost * 1e6);
+    if (linear_cost > binary_cost) {
+        printf("break-even: sorting pays off after about %.0f queries\n",
+               sort_cost / (linear_cost - binary_cost));
+    } else {
+        puts("break-even: none, binary search was not faster per query");
+    }
 
-        key.integer_value = (int)(length / 2);
-        for (run = 0; run < 20; ++run) {
-            clock_t start = clock();
-            size_t i;
-            for (i = 0; i < q; ++i) {
-                (void)catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx);
-            }
-            linear_total += (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    csv = fopen("search_break_even.csv", "w");
+    if (csv == NULL) {
+        fprintf(stderr, "Could not create search_break_even.csv\n");
+    } else {
+        fprintf(csv, "queries,linear_cpu_seconds,sort_plus_binary_cpu_seconds,recommended_strategy\n");
+    }
 
-            (void)catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx);
-            start = clock();
-            {
-                size_t i;
-                for (i = 0; i < q; ++i) {
-                    (void)catalog_binary_search_iterative(catalog,
-                                                          BOOK_FIELD_ID,
-                                                          key, &ctx);
-                }
-            }
-            binary_total += (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    benchmark.field = BOOK_FIELD_ID;
+    benchmark.catalog_size = catalog_size(catalog);
+    benchmark.linear_cost_per_query = linear_cost;
+    benchmark.binary_cost_per_query = binary_cost;
+    benchmark.sort_cost = sort_cost;
 
-            if (run == 0) {
-                sort_total = ctx.elapsed_seconds;
-            }
-        }
+    /* The catalog is unsorted by ID here, so the decision includes sort_cost. */
+    puts("\nqueries\tlinear_seconds\tsort+binary_seconds\trecommended");
+    for (q = 1; q <= 4096; q *= 2) {
+        bool needs_sort = false;
+        SearchStrategy strategy = catalog_decide_search(
+            catalog, BOOK_FIELD_ID, q, &benchmark, true, &needs_sort);
+        const char *name = strategy == SEARCH_LINEAR
+                         ? "linear" : "binary_iterative+sort";
+        double linear_total = linear_cost * (double)q;
+        double binary_total = sort_cost + binary_cost * (double)q;
 
-        linear_total /= 20.0;
-        binary_total /= 20.0;
-        sort_total /= 20.0;
-
-        benchmark.field = BOOK_FIELD_ID;
-        benchmark.catalog_size = catalog_size(catalog);
-        benchmark.linear_cost_per_query = linear_total / (double)q;
-        benchmark.binary_cost_per_query = binary_total / (double)q;
-        benchmark.sort_cost = 0.0;
-
-        if (catalog_sorted_field(catalog) != BOOK_FIELD_ID) {
-            benchmark.sort_cost = sort_total;
-        }
-
-        {
-            bool needs_sort = false;
-            SearchStrategy strategy = catalog_decide_search(
-                catalog, BOOK_FIELD_ID, q, &benchmark, true, &needs_sort);
-            const char *name = strategy == SEARCH_LINEAR ? "linear" : "binary_iterative";
-            printf("%zu\t%.9f\t%.9f\t%.9f\t%s%s\n",
-                   q, linear_total, binary_total, sort_total, name,
-                   needs_sort ? "+sort" : "");
-            if (csv != NULL) {
-                fprintf(csv, "%zu,%.9f,%.9f,%.9f,%s%s\n",
-                        q, linear_total, binary_total, sort_total, name,
-                        needs_sort ? "+sort" : "");
-            }
+        printf("%zu\t%.9f\t%.9f\t\t%s\n", q, linear_total, binary_total, name);
+        if (csv != NULL) {
+            fprintf(csv, "%zu,%.9f,%.9f,%s\n", q, linear_total, binary_total, name);
         }
     }
 
