@@ -226,7 +226,7 @@ bool hash_insert(HashTable *table, const char *isbn, size_t position)
             return false;
         }
     }
-
+    tombstone_slot = table->capacity;
     start = hash_index(table, isbn);
     for (i = 0; i < table->capacity; ++i) {
         slot = (start + i) % table->capacity;
