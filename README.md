@@ -70,12 +70,13 @@ Loading replaces existing catalog contents. Quoted CSV fields and doubled quotes
 
 All CPU timings are measured with `clock()` and are reported as newly measured values, not preselected benchmark claims.
 
-## Team roles (example)
+## Team roles
 
-- Catalog/CSV/engine implementation.
-- Search and sorting implementation.
-- Hash table implementation and hash testing.
-- Divide-and-conquer/greedy implementation.
-- Benchmarking, plotting CSVs, documentation, and oral-defense preparation.
+## Team roles
 
-Replace these labels with actual team member names before submission.
+| Role | Member(s) | Responsibilities | Main files |
+|---|---|---|---|
+| A: Search Architect | Rohnahx Sajulga | Linear search, binary search, and the decision framework for when to use each | `src/search.c`, `tests/test_search.c` |
+| B: Sort & Measure Engineer | Nina Tayo, Carl Joshua | Insertion, merge, heap, and quick sort; performance measurement and reporting | `src/sort.c`, `src/bench.c`, `tests/test_sort.c` |
+| C: Hash & Integration Lead | Kurt Cambonga, Kier Villacura | Hash table and collision handling, integration of all modules, CO/PO/HW mapping | `src/hash.c`, `src/engine.c`, `src/main.c`, `tests/test_hash.c`, `tests/test_engine.c`, `tests/test_integration.c` |
+| D: Divide-and-Conquer & Greedy Analyst | Joe Vincent Miranda | Formulating, implementing, and comparing the divide-and-conquer and greedy solutions | `src/dcg.c`, `tests/test_dcg.c` |
