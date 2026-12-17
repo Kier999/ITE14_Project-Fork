@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static void print_menu(void)
 {
@@ -179,24 +180,163 @@ static void dcg_demo(void)
            greedy.value, dc.value, dc.value - greedy.value);
 }
 
+/*
+ * Option 12 helpers. Each one runs its operation again and again, doubling the
+ * number of repetitions until at least MIN_MEASURE_SECONDS of CPU time has
+ * passed, then divides by the repetitions. This is needed because clock() is
+ * coarse (about 1 ms on Windows), so one search on 100 books cannot be timed.
+ * All three return seconds per operation, or a negative number on failure.
+ */
+#define MIN_MEASURE_SECONDS 0.05
+
+static Catalog *copy_catalog(const Catalog *source)
+{
+    Catalog *copy = catalog_create();
+    size_t i;
+
+    if (copy == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < catalog_size(source); ++i) {
+        if (!catalog_add(copy, catalog_get(source, i))) {
+            catalog_destroy(copy);
+            return NULL;
+        }
+    }
+    return copy;
+}
+
+/* Seconds for ONE sort by ID of data that is not sorted by ID. */
+static double measure_sort_cost(Catalog *catalog)
+{
+    size_t rounds = 4;
+    CmpCtx ctx;
+
+    for (;;) {
+        clock_t start = clock();
+        double elapsed;
+        size_t i;
+
+        /* Sorting by price, then by ID, so every sort gets scrambled input. */
+        for (i = 0; i < rounds; ++i) {
+            if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_QUICK, &ctx)
+                || !catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx)) {
+                return -1.0;
+            }
+        }
+        elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        if (elapsed >= MIN_MEASURE_SECONDS || rounds >= 1000000u) {
+            return elapsed / (double)(2 * rounds);
+        }
+        rounds *= 2;
+    }
+}
+
+/* Seconds for ONE search by ID. use_binary needs the catalog sorted by ID. */
+static double measure_search_cost(const Catalog *catalog, bool use_binary)
+{
+    size_t n = catalog_size(catalog);
+    size_t reps = 1024;
+    CmpCtx ctx;
+
+    for (;;) {
+        clock_t start = clock();
+        double elapsed;
+        size_t i, found = 0;
+
+        for (i = 0; i < reps; ++i) {
+            SearchKey key;
+            key.integer_value = catalog_get(catalog, (i * 7919u) % n)->book_id;
+            found += (use_binary
+                      ? catalog_binary_search_iterative(catalog, BOOK_FIELD_ID, key, &ctx)
+                      : catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx)) != NULL;
+        }
+        elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        if (found != reps) {
+            return -1.0;
+        }
+        if (elapsed >= MIN_MEASURE_SECONDS || reps >= 200000000u) {
+            return elapsed / (double)reps;
+        }
+        reps *= 2;
+    }
+}
+
 static void strategy_demo(Catalog *catalog)
 {
     SearchBenchmark benchmark;
-    bool needs_sort;
     SearchStrategy strategy;
+    bool needs_sort;
+    Catalog *scratch;
+    CmpCtx ctx;
+    double sort_cost, binary_cost, linear_cost;
+    int queries = read_int("How many searches do you expect to run? ");
+    size_t n = catalog_size(catalog);
+
+    if (n < 2) {
+        puts("Need at least 2 books. Use option 1 to generate a catalog first.");
+        return;
+    }
+    if (queries < 1) {
+        puts("Please enter a number of at least 1.");
+        return;
+    }
+
+    /* Measure on a private copy so your catalog keeps its current order. */
+    puts("Measuring on this machine (about half a second)...");
+    scratch = copy_catalog(catalog);
+    if (scratch == NULL) {
+        puts("Could not copy the catalog for measuring.");
+        return;
+    }
+
+    sort_cost = measure_sort_cost(scratch);              /* ends sorted by ID */
+    binary_cost = sort_cost < 0.0 ? -1.0 : measure_search_cost(scratch, true);
+    linear_cost = -1.0;
+    if (binary_cost >= 0.0
+        && catalog_sort(scratch, BOOK_FIELD_PRICE, SORT_QUICK, &ctx)) {
+        linear_cost = measure_search_cost(scratch, false); /* not sorted by ID */
+    }
+    catalog_destroy(scratch);
+
+    if (sort_cost < 0.0 || binary_cost < 0.0 || linear_cost < 0.0) {
+        puts("Measurement failed.");
+        return;
+    }
 
     benchmark.field = BOOK_FIELD_ID;
-    benchmark.catalog_size = catalog_size(catalog);
-    benchmark.linear_cost_per_query = 0.000001;
-    benchmark.binary_cost_per_query = 0.0000001;
-    benchmark.sort_cost = 0.0001;
+    benchmark.catalog_size = n;
+    benchmark.linear_cost_per_query = linear_cost;
+    benchmark.binary_cost_per_query = binary_cost;
+    benchmark.sort_cost = sort_cost;
 
     strategy = catalog_decide_search(catalog, BOOK_FIELD_ID,
-                                     100, &benchmark, true,
+                                     (size_t)queries, &benchmark, true,
                                      &needs_sort);
-    printf("Recommended: %s; needs_sort=%s (demo benchmark values only)\n",
-           strategy == SEARCH_LINEAR ? "linear" : "binary",
-           needs_sort ? "yes" : "no");
+
+    printf("\nMeasured on %zu books:\n", n);
+    printf("  one sort by ID        : %.3f microseconds\n", sort_cost * 1e6);
+    printf("  one linear search     : %.4f microseconds\n", linear_cost * 1e6);
+    printf("  one binary search     : %.4f microseconds\n", binary_cost * 1e6);
+    if (linear_cost > binary_cost) {
+        printf("  break-even            : about %.0f searches\n",
+               sort_cost / (linear_cost - binary_cost));
+    } else {
+        puts("  break-even            : none (binary was not faster here)");
+    }
+    printf("\nFor %d searches:\n", queries);
+    printf("  linear only           : %.3f microseconds total\n",
+           linear_cost * queries * 1e6);
+    if (catalog_sorted_field(catalog) == BOOK_FIELD_ID) {
+        printf("  binary (already sorted): %.3f microseconds total\n",
+               binary_cost * queries * 1e6);
+    } else {
+        printf("  sort + binary         : %.3f microseconds total\n",
+               (sort_cost + binary_cost * queries) * 1e6);
+    }
+    printf("Recommended: %s; needs_sort=%s\n",
+           strategy == SEARCH_LINEAR ? "linear search" : "binary search",
+           needs_sort ? "yes (sort by ID first, option 7)" : "no");
 }
 
 int main(void)
@@ -208,21 +348,20 @@ int main(void)
         fprintf(stderr, "Could not allocate catalog.\n");
         return EXIT_FAILURE;
     }
-            if (scanf("%d", &choice) != 1) { //k added
-            break;
-        }
-                if (scanf("%d", &choice) != 1) {
-            if (feof(stdin)) break;
-            scanf("%*[^\n]");
-            puts("Please type a number.");
-            continue;
-        } //k added
 
     for (;;) {
         print_menu();
         printf("Choice: ");
         if (scanf("%d", &choice) != 1) {
-            break;
+            if (feof(stdin)) {
+                break;
+            }
+            /* Not a number: throw away the rest of the line and ask again. */
+            if (scanf("%*[^\n]") < 0) {
+                break;
+            }
+            puts("Please type a number.");
+            continue;
         }
 
         if (choice == 0) {
