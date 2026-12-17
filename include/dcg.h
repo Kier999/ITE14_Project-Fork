@@ -23,7 +23,7 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
                                      size_t count,
                                      int budget);
 
-/* Divide-and-conquer: half-DP arrays combined over every budget split. */
+/* Recursive divide-and-conquer: DP on each half, best budget split, recurse. Θ(nB) time. */
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
                                  size_t count,
                                  int budget);

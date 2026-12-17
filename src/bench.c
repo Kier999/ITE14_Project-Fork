@@ -341,31 +341,133 @@ static void benchmark_search_break_even(void)
     catalog_destroy(catalog);
 }
 
+/* Small repeatable random numbers so every machine builds the same items. */
+static unsigned int dcg_next(unsigned int *state)
+{
+    *state = *state * 1103515245u + 12345u;
+    return (*state >> 16) & 0x7fffu;
+}
+
+/* kind 0: random price and demand. kind 1: demand = price + 10 ("strongly
+   correlated"), the classic hard case for the ratio-greedy rule. */
+static void dcg_make_items(AcquisitionItem *items, size_t count, int kind,
+                           unsigned int seed, int *budget)
+{
+    unsigned int state = seed;
+    long total_price = 0;
+    size_t i;
+
+    for (i = 0; i < count; ++i) {
+        items[i].price = 1 + (int)(dcg_next(&state) % 100u);
+        items[i].demand = kind == 0 ? 1 + (int)(dcg_next(&state) % 100u)
+                                    : items[i].price + 10;
+        total_price += items[i].price;
+    }
+    *budget = (int)(total_price / 3);
+    if (*budget < 1) {
+        *budget = 1;
+    }
+}
+
+/* Average seconds for one call: repeat until at least 0.02 s has passed. */
+static double dcg_time(AcquisitionResult (*fn)(const AcquisitionItem *, size_t, int),
+                       const AcquisitionItem *items, size_t count, int budget)
+{
+    size_t reps = 1, i;
+
+    for (;;) {
+        clock_t start = clock();
+        double elapsed;
+
+        for (i = 0; i < reps; ++i) {
+            (void)fn(items, count, budget);
+        }
+        elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        if (elapsed >= 0.02 || reps >= 1000000u) {
+            return elapsed / (double)reps;
+        }
+        reps *= 4;
+    }
+}
+
 static void benchmark_dcg(void)
 {
+    enum { SEEDS = 5 };
+    static const size_t sizes[] = {10, 100, 1000};
+    static const char *kind_names[] = {"random", "correlated"};
     FILE *csv = fopen("dcg_bench.csv", "w");
-    AcquisitionItem items[] = {
-        {10, 60}, {20, 100}, {30, 120}
-    };
-    AcquisitionResult greedy;
-    AcquisitionResult divide;
-
-    greedy = greedy_acquisition(items, 3, 50);
-    divide = dc_acquisition(items, 3, 50);
+    AcquisitionItem items[1000];
+    AcquisitionResult greedy, divide;
+    size_t s, k;
+    int seed;
 
     puts("\nDivide-and-conquer vs greedy");
-    printf("case\tgreedy_value\tdc_value\toptimal_gap\truntime_greedy\truntime_dc\n");
-    printf("counterexample\t%d\t%d\t%d\t%.9f\t%.9f\n",
-           greedy.value, divide.value,
-           divide.value - greedy.value,
-           greedy.elapsed_seconds, divide.elapsed_seconds);
-
+    puts("(budget = one third of the total price; average of 5 seeds)");
+    puts("case\titems\tbudget\tgreedy_val\tdc_val\tavg_gap%\tmax_gap%\tgreedy_sec\tdc_sec");
     if (csv != NULL) {
-        fprintf(csv, "case,greedy_value,dc_value,optimality_gap,runtime_greedy,runtime_dc\n");
-        fprintf(csv, "counterexample,%d,%d,%d,%.9f,%.9f\n",
-                greedy.value, divide.value,
-                divide.value - greedy.value,
-                greedy.elapsed_seconds, divide.elapsed_seconds);
+        fprintf(csv, "case,items,budget,avg_greedy_value,avg_dc_value,avg_gap_percent,max_gap_percent,avg_runtime_greedy,avg_runtime_dc\n");
+    }
+
+    /* The hand-made counterexample: greedy is provably not optimal. */
+    {
+        AcquisitionItem trap[] = {{10, 60}, {20, 100}, {30, 120}};
+
+        greedy = greedy_acquisition(trap, 3, 50);
+        divide = dc_acquisition(trap, 3, 50);
+        printf("counterexample\t3\t50\t%d\t%d\t%.1f\t%.1f\t%.9f\t%.9f\n",
+               greedy.value, divide.value,
+               100.0 * (divide.value - greedy.value) / divide.value,
+               100.0 * (divide.value - greedy.value) / divide.value,
+               dcg_time(greedy_acquisition, trap, 3, 50),
+               dcg_time(dc_acquisition, trap, 3, 50));
+        if (csv != NULL) {
+            fprintf(csv, "counterexample,3,50,%d,%d,%.4f,%.4f,%.9f,%.9f\n",
+                    greedy.value, divide.value,
+                    100.0 * (divide.value - greedy.value) / divide.value,
+                    100.0 * (divide.value - greedy.value) / divide.value,
+                    dcg_time(greedy_acquisition, trap, 3, 50),
+                    dcg_time(dc_acquisition, trap, 3, 50));
+        }
+    }
+
+    for (k = 0; k < 2; ++k) {
+        for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+            double gv = 0, dv = 0, gap_sum = 0, gap_max = 0, gt = 0, dt = 0;
+            int budget = 0;
+
+            for (seed = 1; seed <= SEEDS; ++seed) {
+                double gap;
+
+                dcg_make_items(items, sizes[s], (int)k,
+                               (unsigned int)(seed * 7919), &budget);
+                greedy = greedy_acquisition(items, sizes[s], budget);
+                divide = dc_acquisition(items, sizes[s], budget);
+                if (greedy.value > divide.value) {
+                    fprintf(stderr, "ERROR: greedy beat the optimal DP\n");
+                }
+                gap = divide.value > 0
+                    ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0;
+                gv += greedy.value;
+                dv += divide.value;
+                gap_sum += gap;
+                if (gap > gap_max) {
+                    gap_max = gap;
+                }
+                gt += dcg_time(greedy_acquisition, items, sizes[s], budget);
+                dt += dcg_time(dc_acquisition, items, sizes[s], budget);
+            }
+            printf("%s\t%zu\t%d\t%.1f\t%.1f\t%.3f\t%.3f\t%.9f\t%.9f\n",
+                   kind_names[k], sizes[s], budget, gv / SEEDS, dv / SEEDS,
+                   gap_sum / SEEDS, gap_max, gt / SEEDS, dt / SEEDS);
+            if (csv != NULL) {
+                fprintf(csv, "%s,%zu,%d,%.2f,%.2f,%.4f,%.4f,%.9f,%.9f\n",
+                        kind_names[k], sizes[s], budget, gv / SEEDS,
+                        dv / SEEDS, gap_sum / SEEDS, gap_max,
+                        gt / SEEDS, dt / SEEDS);
+            }
+        }
+    }
+    if (csv != NULL) {
         fclose(csv);
     }
 }

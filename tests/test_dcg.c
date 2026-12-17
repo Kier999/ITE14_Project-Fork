@@ -59,6 +59,39 @@ int main(void)
     assert(dc_acquisition(counterexample, 3, 0).value == 0);
     assert(greedy_acquisition(counterexample, 3, 0).value == 0);
 
+    /* 300 random small cases: D&C must equal brute force, greedy never beats it. */
+    {
+        unsigned int state = 12345u;
+        int round;
+        for (round = 0; round < 300; ++round) {
+            AcquisitionItem items[12];
+            size_t count = 1u + (size_t)(state % 12u);
+            size_t i;
+            int budget;
+
+            state = state * 1103515245u + 12345u;
+            for (i = 0; i < count; ++i) {
+                state = state * 1103515245u + 12345u;
+                items[i].price = 1 + (int)((state >> 16) % 30u);
+                state = state * 1103515245u + 12345u;
+                items[i].demand = 1 + (int)((state >> 16) % 50u);
+            }
+            state = state * 1103515245u + 12345u;
+            budget = 1 + (int)((state >> 16) % 80u);
+
+            dc = dc_acquisition(items, count, budget);
+            greedy = greedy_acquisition(items, count, budget);
+            assert(dc.value == brute_force(items, count, budget));
+            assert(greedy.value <= dc.value);
+            assert(dc.selected_count <= count);
+            assert((dc.value == 0) == (dc.selected_count == 0));
+        }
+    }
+
+    /* The recursive version now reports which items it chose. */
+    dc = dc_acquisition(counterexample, 3, 50);
+    assert(dc.selected_count == 2);
+
     puts("test_dcg.c: PASS");
     return 0;
 }

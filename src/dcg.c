@@ -1,6 +1,7 @@
 #include "dcg.h"
 
 #include <limits.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -78,9 +79,10 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
 }
 
 /*
- * 0/1 knapsack DP for a half of the item list.
- * Time: Θ(mB), space: Θ(B), recurrence T(n,B)=T(n/2,B)+Θ(B) for split+DP.
- * Best/average/worst for the whole divide-and-conquer solution: Θ(nB).
+ * 0/1 knapsack DP for one block of m items.
+ * dp[b] = best total demand using these items with a budget of at most b.
+ * Time: Θ(mB) in every case (two nested loops, no early exit).
+ * Space: Θ(B). No recursion.
  */
 static int *knapsack_half(const AcquisitionItem *items,
                           size_t count,
@@ -113,19 +115,77 @@ static int *knapsack_half(const AcquisitionItem *items,
 }
 
 /*
- * Divide-and-conquer knapsack:
- * T(n,B)=T(n/2,B)+T(n-n/2,B)+Θ(B)+Θ(B) = Θ(nB).
- * Best/average/worst: Θ(nB), space: Θ(n+B) for both halves plus working arrays.
+ * Recursive divide-and-conquer step (Hirschberg-style).
+ *   Divide : split the items into a left half and a right half.
+ *   Conquer: run the DP on each half, which tells us the best value of each
+ *            half for every budget 0..B.
+ *   Combine: pick the budget split s that maximises left_dp[s]+right_dp[B-s],
+ *            then solve the left half with budget s and the right half with
+ *            budget B-s, recursively, until one item is left.
+ * The two DP arrays are freed before recursing, so only Θ(B) is held at once.
+ *
+ * Time: T(n,B) = Θ(nB) + T(n/2,s) + T(n/2,B-s). The child budgets add up to
+ * B, so level k of the recursion costs about (n/2^k)*B in total and the sum
+ * over all levels is Θ(nB)*(1 + 1/2 + 1/4 + ...) = Θ(nB), in best, average
+ * and worst case. Space: Θ(B) arrays plus Θ(log n) recursion depth.
+ * Unlike a single split, this also recovers which items were chosen.
+ * Returns false on allocation failure.
  */
+static bool dc_solve(const AcquisitionItem *items,
+                     size_t count,
+                     int budget,
+                     int *value,
+                     size_t *selected)
+{
+    int *left_dp;
+    int *right_dp;
+    size_t middle;
+    int split;
+    int best_split = 0;
+    int best_value = -1;
+
+    if (count == 0 || budget < 0) {
+        return true;
+    }
+    if (count == 1) {
+        if (items[0].price >= 0 && items[0].demand > 0
+            && items[0].price <= budget) {
+            *value += items[0].demand;
+            ++*selected;
+        }
+        return true;
+    }
+
+    middle = count / 2;
+    left_dp = knapsack_half(items, middle, budget);
+    right_dp = knapsack_half(items + middle, count - middle, budget);
+    if (left_dp == NULL || right_dp == NULL) {
+        free(left_dp);
+        free(right_dp);
+        return false;
+    }
+
+    for (split = 0; split <= budget; ++split) {
+        int candidate = left_dp[split] + right_dp[budget - split];
+        if (candidate > best_value) {
+            best_value = candidate;
+            best_split = split;
+        }
+    }
+    free(left_dp);
+    free(right_dp);
+
+    return dc_solve(items, middle, best_split, value, selected)
+        && dc_solve(items + middle, count - middle,
+                    budget - best_split, value, selected);
+}
+
+/* Best/average/worst: Θ(nB), see dc_solve(). Space: Θ(B + log n). */
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
                                  size_t count,
                                  int budget)
 {
     AcquisitionResult result;
-    int *left_dp;
-    int *right_dp;
-    size_t middle;
-    int split;
     clock_t start;
 
     memset(&result, 0, sizeof(result));
@@ -134,32 +194,12 @@ AcquisitionResult dc_acquisition(const AcquisitionItem *items,
     }
 
     start = clock();
-    middle = count / 2;
-
-    left_dp = knapsack_half(items, middle, budget);
-    right_dp = knapsack_half(items + middle, count - middle, budget);
-    if (left_dp == NULL || right_dp == NULL) {
-        free(left_dp);
-        free(right_dp);
-        result.elapsed_seconds = (double)(clock() - start)
-                               / (double)CLOCKS_PER_SEC;
-        return result;
+    if (!dc_solve(items, count, budget, &result.value,
+                  &result.selected_count)) {
+        result.value = 0;
+        result.selected_count = 0;
     }
-
-    result.value = 0;
-    for (split = 0; split <= budget; ++split) {
-        int candidate = left_dp[split] + right_dp[budget - split];
-        if (candidate > result.value) {
-            result.value = candidate;
-        }
-    }
-
-    /* selected_count is not recoverable from value-only half DP arrays. */
-    result.selected_count = 0;
     result.elapsed_seconds = (double)(clock() - start)
                            / (double)CLOCKS_PER_SEC;
-
-    free(left_dp);
-    free(right_dp);
     return result;
 }
