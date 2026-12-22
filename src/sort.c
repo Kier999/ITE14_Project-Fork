@@ -322,7 +322,7 @@ static size_t quick_partition(Book *array,
         swap_books(&array[middle], &array[high], ctx);
     }
 
-    pivot = array[high];
+    move_book(&pivot, &array[high], ctx);
 
     i = low;
     for (j = low; j < high; ++j) {
@@ -394,7 +394,8 @@ bool sort_books(Book *array,
         }
         return false;
     }
-    if (field < BOOK_FIELD_ID || field > BOOK_FIELD_PRICE) {
+    if (field < BOOK_FIELD_ID || field > BOOK_FIELD_PRICE
+        || algorithm < SORT_INSERTION || algorithm > SORT_QUICK) {
         if (ctx != NULL) {
             ctx->comparisons = 0;
             ctx->swaps_or_moves = 0;

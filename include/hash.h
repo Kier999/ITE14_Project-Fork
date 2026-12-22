@@ -27,6 +27,7 @@ typedef struct {
  */
 HashTable *hash_create(size_t capacity, bool auto_resize);
 void hash_destroy(HashTable *table);
+void hash_clear(HashTable *table);
 
 /* Inserts ISBN at catalog array position. Duplicate and full-table insertions fail. */
 bool hash_insert(HashTable *table, const char *isbn, size_t position);

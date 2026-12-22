@@ -1,6 +1,7 @@
 #include "dcg.h"
 
 #include <limits.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +9,8 @@
 
 /*
  * Greedy by demand/price ratio.
- * Best/average/worst: sorting Θ(n log n); selection Θ(n) to scan.
+ * Assuming an O(n log n) library qsort implementation, sorting dominates;
+ * C11 itself does not guarantee qsort's algorithm or time bound.
  * Ω(n) for n<=1 or counting the scan.
  * Space: Θ(n) for copied sortable items.
  * No recursion: no recurrence.
@@ -38,6 +40,21 @@ static int greedy_compare(const void *left, const void *right)
     return (b->demand > a->demand) - (b->demand < a->demand);
 }
 
+static bool valid_input(const AcquisitionItem *items, size_t count, int budget)
+{
+    size_t i;
+    int total = 0;
+    if (items == NULL || count == 0 || budget < 0 || budget == INT_MAX
+        || count > SIZE_MAX / sizeof(*items)
+        || (size_t)budget + 1 > SIZE_MAX / sizeof(int)) return false;
+    for (i = 0; i < count; ++i) {
+        if (items[i].price < 0 || items[i].demand < 0
+            || items[i].demand > INT_MAX - total) return false;
+        total += items[i].demand;
+    }
+    return true;
+}
+
 AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
                                      size_t count,
                                      int budget)
@@ -49,7 +66,7 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
     int remaining;
 
     memset(&result, 0, sizeof(result));
-    if (budget <= 0 || count == 0 || items == NULL) {
+    if (!valid_input(items, count, budget)) {
         return result;
     }
 
@@ -65,7 +82,7 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
     remaining = budget;
     for (i = 0; i < count; ++i) {
         if (copy[i].price >= 0 && copy[i].price <= remaining
-            && copy[i].demand >= 0) {
+            && copy[i].demand > 0) {
             remaining -= copy[i].price;
             result.value += copy[i].demand;
             ++result.selected_count;
@@ -81,7 +98,7 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
 /*
  * 0/1 knapsack DP for one block of m items.
  * dp[b] = best total demand using these items with a budget of at most b.
- * Time: Θ(mB) in every case (two nested loops, no early exit).
+ * Time: O(m(B+1)); loops can be shorter when items exceed the budget.
  * Space: Θ(B). No recursion.
  */
 static int *knapsack_half(const AcquisitionItem *items,
@@ -124,10 +141,11 @@ static int *knapsack_half(const AcquisitionItem *items,
  *            budget B-s, recursively, until one item is left.
  * The two DP arrays are freed before recursing, so only Θ(B) is held at once.
  *
- * Time: T(n,B) = Θ(nB) + T(n/2,s) + T(n/2,B-s). The child budgets add up to
- * B, so level k of the recursion costs about (n/2^k)*B in total and the sum
- * over all levels is Θ(nB)*(1 + 1/2 + 1/4 + ...) = Θ(nB), in best, average
- * and worst case. Space: Θ(B) arrays plus Θ(log n) recursion depth.
+ * Time: T(n,B) <= O(n(B+1)) + T(n/2,s) + T(n/2,B-s).
+ * The child budgets add up to B, so level k's budget-dependent work is
+ * O((n/2^k)*B) and the sum
+ * over all levels is O(nB + n log n), including per-item overhead
+ * when a child budget is zero. Space: Θ(B) arrays plus Θ(log n) recursion depth.
  * Unlike a single split, this also recovers which items were chosen.
  * Returns false on allocation failure.
  */
@@ -180,7 +198,7 @@ static bool dc_solve(const AcquisitionItem *items,
                     budget - best_split, value, selected);
 }
 
-/* Best/average/worst: Θ(nB), see dc_solve(). Space: Θ(B + log n). */
+/* Worst-case: O(n(B+1) + n log n), see dc_solve(). Space: O(B + log n). */
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
                                  size_t count,
                                  int budget)
@@ -189,7 +207,7 @@ AcquisitionResult dc_acquisition(const AcquisitionItem *items,
     clock_t start;
 
     memset(&result, 0, sizeof(result));
-    if (budget <= 0 || count == 0 || items == NULL) {
+    if (!valid_input(items, count, budget)) {
         return result;
     }
 

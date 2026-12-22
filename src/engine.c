@@ -3,6 +3,9 @@
 #include "sort.h"
 
 #include <ctype.h>
+#include <limits.h>
+#include <math.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,16 +97,10 @@ void catalog_destroy(Catalog *catalog)
 
 void catalog_clear(Catalog *catalog)
 {
-    HashTable *replacement;
-
     if (catalog == NULL) {
         return;
     }
-    replacement = hash_create(16, true);
-    if (replacement != NULL) {
-        hash_destroy(catalog->isbn_table);
-        catalog->isbn_table = replacement;
-    }
+    hash_clear(catalog->isbn_table);
     catalog->length = 0;
     catalog->sorted_field = BOOK_FIELD_NONE;
 }
@@ -129,14 +126,21 @@ const Book *catalog_get(const Catalog *catalog, size_t index)
     return &catalog->books[index];
 }
 
+static bool valid_text(const char *text, size_t size)
+{
+    return memchr(text, '\0', size) != NULL && text[0] != '\0'
+        && strpbrk(text, "\r\n") == NULL;
+}
+
 static bool valid_book(const Book *book)
 {
     return book != NULL
-        && book->isbn[0] != '\0'
-        && book->title[0] != '\0'
-        && book->author[0] != '\0'
-        && book->category[0] != '\0'
+        && valid_text(book->isbn, sizeof(book->isbn))
+        && valid_text(book->title, sizeof(book->title))
+        && valid_text(book->author, sizeof(book->author))
+        && valid_text(book->category, sizeof(book->category))
         && book->year >= 0
+        && isfinite(book->price)
         && book->price >= 0.0
         && book->copies_available >= 0;
 }
@@ -190,8 +194,9 @@ bool catalog_remove_by_id(Catalog *catalog, int book_id)
                 return false;
             }
 
-            if (i + 1 < catalog->length) {
-                size_t last = catalog->length - 1;
+            --catalog->length;
+            if (i < catalog->length) {
+                size_t last = catalog->length;
                 char moved_isbn[20];
 
                 memcpy(moved_isbn, catalog->books[last].isbn,
@@ -202,7 +207,6 @@ bool catalog_remove_by_id(Catalog *catalog, int book_id)
                     rebuild_hash(catalog);
                 }
             }
-            --catalog->length;
             catalog->sorted_field = BOOK_FIELD_NONE;
             return true;
         }
@@ -265,6 +269,7 @@ bool catalog_sort(Catalog *catalog,
 
     free(catalog->books);
     catalog->books = sorted_copy;
+    catalog->capacity = catalog->length; /* allocated exactly length records */
     hash_destroy(catalog->isbn_table);
     catalog->isbn_table = new_table;
     catalog->sorted_field = field;
@@ -290,70 +295,59 @@ const Book *catalog_find_by_isbn(const Catalog *catalog, const char *isbn)
     return &catalog->books[position];
 }
 
-/* CSV parser/writer. Strings containing commas, quotes or newlines are quoted. */
-static bool csv_parse_line(FILE *file, char *line, size_t line_size)
+/* One physical line per CSV record; commas and doubled quotes supported. */
+static bool csv_field(const char *line, char *field, size_t field_size,
+                      size_t *position, bool last)
 {
-    if (fgets(line, (int)line_size, file) == NULL) {
-        return false;
+    size_t i = *position, used = 0;
+    bool quoted = line[i] == '"';
+    if (quoted) {
+        ++i;
     }
-    line[strcspn(line, "\r\n")] = '\0';
-    return true;
-}
-
-static size_t csv_field(char *line, char *field, size_t field_size,
-                        size_t *position)
-{
-    size_t start = *position;
-
-    if (line[start] == '"') {
-        size_t i = 0;
-        ++start;
-        while (line[start] != '\0' && i + 1 < field_size) {
-            if (line[start] == '"') {
-                if (line[start + 1] == '"') {
-                    field[i++] = '"';
-                    start += 2;
+    for (;;) {
+        char c = line[i];
+        if (quoted) {
+            if (c == '\0') return false; /* unclosed quoted field */
+            if (c == '"') {
+                if (line[i + 1] == '"') {
+                    ++i; /* escaped quote */
                 } else {
-                    ++start;
+                    ++i;
                     break;
                 }
-            } else {
-                field[i++] = line[start++];
             }
+        } else {
+            if (c == ',' || c == '\0') break;
+            if (c == '"') return false;
         }
-        field[i] = '\0';
-        if (line[start] == ',') {
-            ++start;
-        }
-        *position = start;
-        return i;
+        if (used + 1 >= field_size) return false;
+        field[used++] = c;
+        ++i;
     }
-
-    {
-        size_t i = 0;
-        while (line[start] != '\0' && line[start] != ','
-               && i + 1 < field_size) {
-            field[i++] = line[start++];
-        }
-        field[i] = '\0';
-        if (line[start] == ',') {
-            ++start;
-        }
-        *position = start;
-        return i;
-    }
+    field[used] = '\0';
+    if (last ? line[i] != '\0' : line[i] != ',') return false;
+    *position = i + (last ? 0 : 1);
+    return true;
 }
 
-static bool copy_field(char *destination, size_t destination_size,
-                       const char *source)
+static bool parse_int(const char *text, int *result)
 {
-    size_t length = strlen(source);
-
-    if (length >= destination_size) {
-        return false;
-    }
-    memcpy(destination, source, length + 1);
+    char *end;
+    long value;
+    errno = 0;
+    value = strtol(text, &end, 10);
+    if (errno || end == text || *end != '\0'
+        || value < INT_MIN || value > INT_MAX) return false;
+    *result = (int)value;
     return true;
+}
+
+static bool parse_price(const char *text, double *result)
+{
+    char *end;
+    errno = 0;
+    *result = strtod(text, &end);
+    return !errno && end != text && *end == '\0' && isfinite(*result);
 }
 
 static void write_csv_field(FILE *file, const char *value)
@@ -402,38 +396,35 @@ bool catalog_load_csv(Catalog *catalog, const char *filename)
         return false;
     }
 
-    (void)csv_parse_line(file, line, sizeof(line));
-    while (csv_parse_line(file, line, sizeof(line))) {
-        char id_text[32], isbn[20], title[128], author[128];
-        char category[64], year_text[32], price_text[32], copies_text[32];
+    if (fgets(line, sizeof(line), file) == NULL) goto invalid;
+    line[strcspn(line, "\r\n")] = '\0';
+    if (strcmp(line, "book_id,isbn,title,author,category,year,price,copies_available") != 0)
+        goto invalid;
+
+    while (fgets(line, sizeof(line), file) != NULL) {
+        char id_text[32], year_text[32], price_text[32], copies_text[32];
         size_t position = 0;
-        Book book;
+        Book book = {0};
 
-        csv_field(line, id_text, sizeof(id_text), &position);
-        csv_field(line, isbn, sizeof(isbn), &position);
-        csv_field(line, title, sizeof(title), &position);
-        csv_field(line, author, sizeof(author), &position);
-        csv_field(line, category, sizeof(category), &position);
-        csv_field(line, year_text, sizeof(year_text), &position);
-        csv_field(line, price_text, sizeof(price_text), &position);
-        csv_field(line, copies_text, sizeof(copies_text), &position);
-
-        memset(&book, 0, sizeof(book));
-        if (sscanf(id_text, "%d", &book.book_id) != 1
-            || !copy_field(book.isbn, sizeof(book.isbn), isbn)
-            || !copy_field(book.title, sizeof(book.title), title)
-            || !copy_field(book.author, sizeof(book.author), author)
-            || !copy_field(book.category, sizeof(book.category), category)
-            || sscanf(year_text, "%d", &book.year) != 1
-            || sscanf(price_text, "%lf", &book.price) != 1
-            || sscanf(copies_text, "%d", &book.copies_available) != 1
-            || !catalog_add(replacement, &book)) {
-            catalog_destroy(replacement);
-            fclose(file);
-            return false;
-        }
+        /* A complete valid record always fits in this buffer. */
+        if (!strchr(line, '\n') && !feof(file)) goto invalid;
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!csv_field(line, id_text, sizeof(id_text), &position, false)
+            || !csv_field(line, book.isbn, sizeof(book.isbn), &position, false)
+            || !csv_field(line, book.title, sizeof(book.title), &position, false)
+            || !csv_field(line, book.author, sizeof(book.author), &position, false)
+            || !csv_field(line, book.category, sizeof(book.category), &position, false)
+            || !csv_field(line, year_text, sizeof(year_text), &position, false)
+            || !csv_field(line, price_text, sizeof(price_text), &position, false)
+            || !csv_field(line, copies_text, sizeof(copies_text), &position, true)
+            || !parse_int(id_text, &book.book_id)
+            || !parse_int(year_text, &book.year)
+            || !parse_price(price_text, &book.price)
+            || !parse_int(copies_text, &book.copies_available)
+            || !catalog_add(replacement, &book)) goto invalid;
     }
 
+    if (ferror(file)) goto invalid;
     fclose(file);
     catalog_clear(catalog);
     free(catalog->books);
@@ -447,6 +438,11 @@ bool catalog_load_csv(Catalog *catalog, const char *filename)
     replacement->isbn_table = NULL;
     catalog_destroy(replacement);
     return true;
+
+invalid:
+    catalog_destroy(replacement);
+    fclose(file);
+    return false;
 }
 
 bool catalog_save_csv(const Catalog *catalog, const char *filename)
@@ -477,8 +473,7 @@ bool catalog_save_csv(const Catalog *catalog, const char *filename)
         fclose(file);
         return false;
     }
-    fclose(file);
-    return true;
+    return fclose(file) == 0;
 }
 
 static unsigned int random_next(unsigned int *state)
@@ -494,7 +489,7 @@ bool catalog_generate_random(Catalog *catalog, size_t count,
     size_t i;
     unsigned int state = seed;
 
-    if (catalog == NULL) {
+    if (catalog == NULL || count > INT_MAX) {
         return false;
     }
     replacement = catalog_create();
@@ -507,7 +502,7 @@ bool catalog_generate_random(Catalog *catalog, size_t count,
 
         memset(&book, 0, sizeof(book));
         book.book_id = (int)(i + 1);
-        snprintf(book.isbn, sizeof(book.isbn), "ISBN-%06zu", i + 1);
+        snprintf(book.isbn, sizeof(book.isbn), "ISBN-%06d", book.book_id);
         snprintf(book.title, sizeof(book.title), "Book Title %zu", i + 1);
         snprintf(book.author, sizeof(book.author), "Author %u",
                  1u + random_next(&state) % 100u);

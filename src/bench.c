@@ -81,8 +81,9 @@ static void benchmark_sorting(void)
     };
     size_t si, ai, pi;
 
-    puts("Sorting benchmark (averages of 3 runs)");
-    puts("pattern\talgorithm\tsize\tCPU_seconds\tcomparisons\tmoves");
+    static const char *border =
+        "+----------+-----------------+--------+--------------+--------------+--------------+";
+    puts("\nSORTING BENCHMARK | Averages of 3 runs");
     if (csv == NULL) {
         fprintf(stderr, "Could not create sorting_bench.csv\n");
         return;
@@ -90,6 +91,11 @@ static void benchmark_sorting(void)
     fprintf(csv, "pattern,algorithm,size,cpu_seconds,comparisons,moves\n");
 
     for (pi = 1; pi <= 3; ++pi) {
+        printf("\nInput pattern: %s\n", pattern_name((int)pi));
+        puts(border);
+        printf("| %-8s | %-15s | %6s | %12s | %12s | %12s |\n",
+               "Pattern", "Algorithm", "Books", "CPU (sec)", "Comparisons", "Moves");
+        puts(border);
         for (ai = 0; ai < sizeof(algorithms) / sizeof(algorithms[0]); ++ai) {
             for (si = 0; si < SORT_SIZES_COUNT; ++si) {
                 double seconds = 0.0;
@@ -121,7 +127,7 @@ static void benchmark_sorting(void)
                 seconds /= (double)SORT_REPEATS;
                 comparisons /= SORT_REPEATS;
                 moves /= SORT_REPEATS;
-                printf("%s\t%s\t%zu\t%.9f\t%llu\t%llu\n",
+                printf("| %-8s | %-15s | %6zu | %12.9f | %12llu | %12llu |\n",
                        pattern_name((int)pi), algorithm_name(algorithms[ai]),
                        sort_sizes[si], seconds,
                        (unsigned long long)comparisons,
@@ -132,6 +138,7 @@ static void benchmark_sorting(void)
                         (unsigned long long)comparisons,
                         (unsigned long long)moves);
             }
+            puts(border);
         }
     }
     fclose(csv);
@@ -143,75 +150,86 @@ static void benchmark_hashing(void)
     FILE *csv = fopen("hash_bench.csv", "w");
     size_t lf;
 
-    puts("\nHash benchmark (fixed prime table, no resize)");
-    puts("load_factor\tinserts\tsucc_probes\tunsucc_probes\tdelete_probes\ttombstones");
+    static const char *border =
+        "+--------+--------+----------+----------+----------+----------+";
+    puts("\nHASH BENCHMARK | Average probes per operation");
+    puts("Fixed prime table, no resize");
+    puts(border);
+    printf("| %6s | %6s | %8s | %8s | %8s | %8s |\n",
+           "Target", "Actual", "Insert", "Hit", "Miss", "Delete");
+    puts(border);
     if (csv == NULL) {
         fprintf(stderr, "Could not create hash_bench.csv\n");
-        return;
+        exit(EXIT_FAILURE);
     }
-    fprintf(csv, "load_factor,inserts,successful_search_probes,unsuccessful_search_probes,delete_probes,tombstones\n");
+    fprintf(csv, "target_load,actual_load,inserts,insert_probes,insert_collisions,"
+                 "successful_search_probes,unsuccessful_search_probes,delete_probes,"
+                 "tombstones,avg_insert_probes,avg_hit_probes,avg_miss_probes,avg_delete_probes\n");
 
     for (lf = 0; lf < sizeof(load_factors) / sizeof(load_factors[0]); ++lf) {
         const size_t capacity = 1009;
         size_t count = (size_t)(load_factors[lf] * (double)capacity);
         HashTable *table = hash_create(capacity, false);
         size_t i;
-        HashStats stats;
+        HashStats insert, hit, miss, deletion;
+        double actual;
 
-        if (table == NULL) {
-            continue;
-        }
-        hash_reset_stats(table);
+        if (table == NULL) exit(EXIT_FAILURE);
         for (i = 0; i < count; ++i) {
             char isbn[20];
             snprintf(isbn, sizeof(isbn), "K%d", (int)i);
-            if (!hash_insert(table, isbn, i)) {
-                break;
-            }
+            if (!hash_insert(table, isbn, i)) goto failed;
         }
-
+        actual = (double)hash_size(table) / hash_capacity(table);
+        insert = hash_get_stats(table);
         hash_reset_stats(table);
         for (i = 0; i < count; ++i) {
             char isbn[20];
             size_t position;
             snprintf(isbn, sizeof(isbn), "K%d", (int)i);
-            (void)hash_find(table, isbn, &position);
+            if (!hash_find(table, isbn, &position) || position != i) goto failed;
         }
-        stats = hash_get_stats(table);
-        {
-            unsigned long long success_probes = stats.probes;
-
-            hash_reset_stats(table);
-            for (i = 0; i < count; ++i) {
-                char isbn[20];
-                size_t position;
-                snprintf(isbn, sizeof(isbn), "M%d", (int)i);
-                (void)hash_find(table, isbn, &position);
-            }
-            stats = hash_get_stats(table);
-            {
-                unsigned long long unsuccessful_probes = stats.probes;
-
-                hash_reset_stats(table);
-                for (i = 0; i < count / 2; ++i) {
-                    char isbn[20];
-                    snprintf(isbn, sizeof(isbn), "K%d", (int)i);
-                    (void)hash_delete(table, isbn);
-                }
-                stats = hash_get_stats(table);
-
-                printf("%.2f\t%zu\t%llu\t%llu\t%llu\t%zu\n",
-                       load_factors[lf], count,
-                       success_probes, unsuccessful_probes,
-                       stats.probes, hash_tombstone_count(table));
-                fprintf(csv, "%.2f,%zu,%llu,%llu,%llu,%zu\n",
-                        load_factors[lf], count,
-                        success_probes, unsuccessful_probes,
-                        stats.probes, hash_tombstone_count(table));
-            }
+        hit = hash_get_stats(table);
+        hash_reset_stats(table);
+        for (i = 0; i < count; ++i) {
+            char isbn[20];
+            snprintf(isbn, sizeof(isbn), "M%d", (int)i);
+            if (hash_find(table, isbn, NULL)) goto failed;
         }
+        miss = hash_get_stats(table);
+        hash_reset_stats(table);
+        for (i = 0; i < count / 2; ++i) {
+            char isbn[20];
+            snprintf(isbn, sizeof(isbn), "K%d", (int)i);
+            if (!hash_delete(table, isbn)) goto failed;
+        }
+        deletion = hash_get_stats(table);
+        /* Deleted keys must be absent; other probe chains must still work. */
+        for (i = 0; i < count; ++i) {
+            char isbn[20];
+            size_t position;
+            snprintf(isbn, sizeof(isbn), "K%d", (int)i);
+            if (hash_find(table, isbn, &position) != (i >= count / 2)) goto failed;
+            if (i >= count / 2 && position != i) goto failed;
+        }
+        printf("| %6.2f | %6.3f | %8.2f | %8.2f | %8.2f | %8.2f |\n",
+               load_factors[lf], actual, (double)insert.probes / count,
+               (double)hit.probes / count, (double)miss.probes / count,
+               (double)deletion.probes / (count / 2));
+        fprintf(csv, "%.2f,%.6f,%zu,%llu,%llu,%llu,%llu,%llu,%zu,%.6f,%.6f,%.6f,%.6f\n",
+                load_factors[lf], actual, count, insert.probes, insert.collisions,
+                hit.probes, miss.probes, deletion.probes, hash_tombstone_count(table),
+                (double)insert.probes / count, (double)hit.probes / count,
+                (double)miss.probes / count, (double)deletion.probes / (count / 2));
         hash_destroy(table);
+        continue;
+failed:
+        hash_destroy(table);
+        fclose(csv);
+        fprintf(stderr, "Hash benchmark correctness check failed\n");
+        exit(EXIT_FAILURE);
     }
+    puts(border);
     fclose(csv);
 }
 
@@ -319,7 +337,12 @@ static void benchmark_search_break_even(void)
     benchmark.sort_cost = sort_cost;
 
     /* The catalog is unsorted by ID here, so the decision includes sort_cost. */
-    puts("\nqueries\tlinear_seconds\tsort+binary_seconds\trecommended");
+    const char *border = "+----------+---------------+---------------+-----------------------+";
+    puts("\nSEARCH STRATEGY COMPARISON | CPU seconds");
+    puts(border);
+    printf("| %8s | %13s | %13s | %-21s |\n",
+           "Queries", "Linear", "Sort + binary", "Recommended");
+    puts(border);
     for (q = 1; q <= 4096; q *= 2) {
         bool needs_sort = false;
         SearchStrategy strategy = catalog_decide_search(
@@ -329,12 +352,14 @@ static void benchmark_search_break_even(void)
         double linear_total = linear_cost * (double)q;
         double binary_total = sort_cost + binary_cost * (double)q;
 
-        printf("%zu\t%.9f\t%.9f\t\t%s\n", q, linear_total, binary_total, name);
+        printf("| %8zu | %13.9f | %13.9f | %-21s |\n",
+               q, linear_total, binary_total, name);
         if (csv != NULL) {
             fprintf(csv, "%zu,%.9f,%.9f,%s\n", q, linear_total, binary_total, name);
         }
     }
 
+    puts(border);
     if (csv != NULL) {
         fclose(csv);
     }
@@ -401,11 +426,16 @@ static void benchmark_dcg(void)
     size_t s, k;
     int seed;
 
-    puts("\nDivide-and-conquer vs greedy");
-    puts("(budget = one third of the total price; average of 5 seeds)");
-    puts("case\titems\tbudget\tgreedy_val\tdc_val\tavg_gap%\tmax_gap%\tgreedy_sec\tdc_sec");
+    static const char *border =
+        "+----------------+-------+-----------+-----------+-----------+----------+----------+--------------+--------------+";
+    puts("\nDIVIDE-AND-CONQUER VS GREEDY");
+    puts("Budget = one third of total price; average of 5 seeds (except counterexample).");
+    puts(border);
+    printf("| %-14s | %5s | %9s | %9s | %9s | %8s | %8s | %12s | %12s |\n",
+           "Case", "Items", "Budget", "Greedy", "D&C", "Avg gap%", "Max gap%", "Greedy(s)", "D&C(s)");
+    puts(border);
     if (csv != NULL) {
-        fprintf(csv, "case,items,budget,avg_greedy_value,avg_dc_value,avg_gap_percent,max_gap_percent,avg_runtime_greedy,avg_runtime_dc\n");
+        fprintf(csv, "case,items,avg_budget,avg_greedy_value,avg_dc_value,avg_gap_percent,max_gap_percent,avg_runtime_greedy,avg_runtime_dc\n");
     }
 
     /* The hand-made counterexample: greedy is provably not optimal. */
@@ -414,19 +444,19 @@ static void benchmark_dcg(void)
 
         greedy = greedy_acquisition(trap, 3, 50);
         divide = dc_acquisition(trap, 3, 50);
-        printf("counterexample\t3\t50\t%d\t%d\t%.1f\t%.1f\t%.9f\t%.9f\n",
-               greedy.value, divide.value,
+        double gt = dcg_time(greedy_acquisition, trap, 3, 50);
+        double dt = dcg_time(dc_acquisition, trap, 3, 50);
+        printf("| %-14s | %5d | %9d | %9d | %9d | %8.1f | %8.1f | %12.9f | %12.9f |\n",
+               "counterexample", 3, 50, greedy.value, divide.value,
                100.0 * (divide.value - greedy.value) / divide.value,
                100.0 * (divide.value - greedy.value) / divide.value,
-               dcg_time(greedy_acquisition, trap, 3, 50),
-               dcg_time(dc_acquisition, trap, 3, 50));
+               gt, dt);
         if (csv != NULL) {
             fprintf(csv, "counterexample,3,50,%d,%d,%.4f,%.4f,%.9f,%.9f\n",
                     greedy.value, divide.value,
                     100.0 * (divide.value - greedy.value) / divide.value,
                     100.0 * (divide.value - greedy.value) / divide.value,
-                    dcg_time(greedy_acquisition, trap, 3, 50),
-                    dcg_time(dc_acquisition, trap, 3, 50));
+                    gt, dt);
         }
     }
 
@@ -434,12 +464,14 @@ static void benchmark_dcg(void)
         for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
             double gv = 0, dv = 0, gap_sum = 0, gap_max = 0, gt = 0, dt = 0;
             int budget = 0;
+            double budget_sum = 0;
 
             for (seed = 1; seed <= SEEDS; ++seed) {
                 double gap;
 
                 dcg_make_items(items, sizes[s], (int)k,
                                (unsigned int)(seed * 7919), &budget);
+                budget_sum += budget;
                 greedy = greedy_acquisition(items, sizes[s], budget);
                 divide = dc_acquisition(items, sizes[s], budget);
                 if (greedy.value > divide.value) {
@@ -456,17 +488,18 @@ static void benchmark_dcg(void)
                 gt += dcg_time(greedy_acquisition, items, sizes[s], budget);
                 dt += dcg_time(dc_acquisition, items, sizes[s], budget);
             }
-            printf("%s\t%zu\t%d\t%.1f\t%.1f\t%.3f\t%.3f\t%.9f\t%.9f\n",
-                   kind_names[k], sizes[s], budget, gv / SEEDS, dv / SEEDS,
+            printf("| %-14s | %5zu | %9.1f | %9.1f | %9.1f | %8.3f | %8.3f | %12.9f | %12.9f |\n",
+                   kind_names[k], sizes[s], budget_sum / SEEDS, gv / SEEDS, dv / SEEDS,
                    gap_sum / SEEDS, gap_max, gt / SEEDS, dt / SEEDS);
             if (csv != NULL) {
-                fprintf(csv, "%s,%zu,%d,%.2f,%.2f,%.4f,%.4f,%.9f,%.9f\n",
-                        kind_names[k], sizes[s], budget, gv / SEEDS,
+                fprintf(csv, "%s,%zu,%.2f,%.2f,%.2f,%.4f,%.4f,%.9f,%.9f\n",
+                        kind_names[k], sizes[s], budget_sum / SEEDS, gv / SEEDS,
                         dv / SEEDS, gap_sum / SEEDS, gap_max,
                         gt / SEEDS, dt / SEEDS);
             }
         }
     }
+    puts(border);
     if (csv != NULL) {
         fclose(csv);
     }

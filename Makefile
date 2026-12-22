@@ -93,15 +93,27 @@ run: $(BUILD_DIR)/library_system
 	$(BUILD_DIR)/library_system
 
 bench: $(BUILD_DIR)/bench
+	mkdir -p $(RESULT_DIR)
 	cd $(RESULT_DIR) && ../$(BUILD_DIR)/bench
 
 test: $(BUILD_DIR)/test_hash $(BUILD_DIR)/test_sort $(BUILD_DIR)/test_engine $(BUILD_DIR)/test_search $(BUILD_DIR)/test_dcg $(BUILD_DIR)/test_integration
-	$(BUILD_DIR)/test_hash
-	$(BUILD_DIR)/test_sort
-	$(BUILD_DIR)/test_engine
-	$(BUILD_DIR)/test_search
-	$(BUILD_DIR)/test_dcg
-	$(BUILD_DIR)/test_integration
+	@printf '\nAUTOMATED TEST RESULTS\n'; \
+	border='+----------------------+--------+'; \
+	printf '%s\n| %-20s | %-6s |\n%s\n' "$$border" 'Test suite' 'Status' "$$border"; \
+	failures=0; \
+	for test in $^; do \
+	    name=$${test##*/}; \
+	    if output=$$("$$test" 2>&1); then \
+	        printf '| %-20s | %-6s |\n' "$$name" PASS; \
+	    else \
+	        printf '| %-20s | %-6s |\n' "$$name" FAIL; \
+	        printf '%s\n' "$$output" >&2; \
+	        failures=$$((failures + 1)); \
+	    fi; \
+	done; \
+	printf '%s\n' "$$border"; \
+	if [ "$$failures" -eq 0 ]; then printf 'All 6 test suites passed.\n'; \
+	else printf '%s test suite(s) failed.\n' "$$failures"; exit 1; fi
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -69,7 +69,7 @@ static size_t next_prime(size_t n)
 
 static uint64_t hash_string(const char *s)
 {
-    uint64_t hash = 1469598103934665603ULL;
+    uint64_t hash = 14695981039346656037ULL;
 
     while (*s != '\0') {
         hash ^= (unsigned char)*s++;
@@ -134,6 +134,20 @@ void hash_destroy(HashTable *table)
     }
     free(table->entries);
     free(table);
+}
+
+/* Clear existing slots without allocating memory; safe even when memory is low. */
+void hash_clear(HashTable *table)
+{
+    size_t i;
+    if (table == NULL) return;
+    for (i = 0; i < table->capacity; ++i) {
+        free(table->entries[i].isbn);
+    }
+    memset(table->entries, 0, table->capacity * sizeof(*table->entries));
+    table->size = 0;
+    table->tombstones = 0;
+    hash_reset_stats(table);
 }
 
 static bool resize_table(HashTable *table, size_t new_capacity)
@@ -216,10 +230,6 @@ bool hash_insert(HashTable *table, const char *isbn, size_t position)
     if (table == NULL || isbn == NULL || isbn[0] == '\0') {
         return false;
     }
-    if (find_internal(table, isbn, NULL)) {
-        return false;
-    }
-
     if (table->auto_resize
         && (table->size + 1) * 4 > table->capacity * 3) {
         if (!resize_table(table, table->capacity * 2)) {
@@ -262,6 +272,9 @@ bool hash_insert(HashTable *table, const char *isbn, size_t position)
             return true;
         }
 
+        if (strcmp(table->entries[slot].isbn, isbn) == 0) {
+            return false;
+        }
         ++table->stats.collisions;
     }
 
@@ -315,9 +328,7 @@ bool hash_find(const HashTable *table, const char *isbn, size_t *position)
             ++mutable_table->stats.successful_searches;
             return true;
         }
-        if (i > 0 || table->entries[slot].state == HASH_TOMBSTONE) {
-            ++mutable_table->stats.collisions;
-        }
+        ++mutable_table->stats.collisions;
     }
 
     ++mutable_table->stats.unsuccessful_searches;

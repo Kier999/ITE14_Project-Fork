@@ -18,12 +18,13 @@ typedef struct {
     double elapsed_seconds;
 } AcquisitionResult;
 
-/* Greedy: highest demand/price ratio, one copy each. */
+/* Greedy: highest demand/price ratio, one copy each. Nonnegative integers only. */
 AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
                                      size_t count,
                                      int budget);
 
-/* Recursive divide-and-conquer: DP on each half, best budget split, recurse. Θ(nB) time. */
+/* Recursive divide-and-conquer: DP on each half, best budget split, recurse.
+   Worst-case O(nB + n log n), O(B + log n) extra space. */
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
                                  size_t count,
                                  int budget);

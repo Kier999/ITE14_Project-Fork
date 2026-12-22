@@ -19,7 +19,7 @@ Requirements: GCC and the C11 standard library. The project has no third-party d
 
 - `include/`: public and internal headers.
 - `src/`: catalog, search, sort, hash, knapsack, benchmark, and menu implementations.
-- `tests/`: hash and sort edge-case tests.
+- `tests/`: six test programs covering search, sort, hash, catalog, acquisition, and integration.
 - `build/`: object files and executables.
 - `data/`: sample CSV input.
 - `results/`: benchmark CSV output.
@@ -41,7 +41,7 @@ The first row is a header:
 book_id,isbn,title,author,category,year,price,copies_available
 ```
 
-Loading replaces existing catalog contents. Quoted CSV fields and doubled quotes are supported. Saving preserves the current array order, including a sorted order.
+Loading replaces existing catalog contents. Quoted CSV fields and doubled quotes are supported. Records must use one physical line each; malformed, oversized, and duplicate records are rejected without replacing the existing catalog. Saving preserves the current array order, including a sorted order.
 
 ## Seeded generation
 
@@ -50,14 +50,16 @@ Loading replaces existing catalog contents. Quoted CSV fields and doubled quotes
 ## Complexity summary
 
 - Linear search: average/worst `Θ(n)`, auxiliary `Θ(1)`.
-- Binary search: `Θ(log n)` average/worst, recursive auxiliary `Θ(log n)`.
+- Binary search: `Θ(log n)` average/worst; iterative `Θ(1)` auxiliary, recursive `O(log n)` stack. These versions continue left after finding a match to return the first duplicate.
 - Insertion sort: `Θ(n)` sorted, `Θ(n²)` average/worst.
 - Recursive/iterative merge: `Θ(n log n)` all cases, `Θ(n)` auxiliary.
 - Heap sort: `Θ(n log n)` average/worst, `Θ(1)` auxiliary.
 - Quick sort: `Θ(n log n)` average, `Θ(n²)` worst, `Θ(log n)` stack with smaller-side recursion.
-- Hash average: expected `Θ(1)` operations; worst `Θ(n)` probing.
-- Greedy knapsack: `Θ(n log n)` due to sorting and `Θ(n)` auxiliary.
-- Divide-and-conquer knapsack: `Θ(nB)` and `Θ(n+B)` working storage.
+- Hash average: expected `Θ(1)` probing at controlled load; worst `Θ(m)` for table capacity m. Resize/rebuild costs are separate.
+- Greedy knapsack: typically `O(n log n)` assuming an efficient library qsort, with `Θ(n)` additional copied-item storage.
+- Divide-and-conquer knapsack: worst-case `O(nB + n log n)` including zero-budget children; `O(B + log n)` working storage. With positive prices and ordinary budgets, the dominant DP work is O(nB).
+
+Catalog sorting also copies the records and rebuilds the ISBN index, so its end-to-end extra memory is O(n + m), even when the standalone sort is in-place.
 
 ## Benchmark outputs
 
@@ -68,9 +70,20 @@ Loading replaces existing catalog contents. Quoted CSV fields and doubled quotes
 - `search_break_even.csv`
 - `dcg_bench.csv`
 
+Sorting measurements cover 100, 500, 1,000, and 5,000 records across sorted, reversed, and random inputs (three runs per case). Hash comparisons use average probes per operation at target loads 0.25, 0.50, 0.75, and 0.90; the fixed capacity is 1009. The hash benchmark checks each lookup, deletion, and the surviving probe chains.
+
 All CPU timings are measured with `clock()` and are reported as newly measured values, not preselected benchmark claims.
 
+## Demo checklist
+
+1. Run `make test` and `make bench` from the project root.
+2. Run `make run`, pick option 2, enter `data/books.csv`, then list the catalog (4).
+3. Try binary search (9) before sorting; it should refuse. Sort by ID (7), then search ID 2 (8 and 9).
+4. Look up ISBN `9780000000028` (10), add a new book (5), look it up, remove it (6), then confirm it is absent.
+5. Run the acquisition counterexample (11), then search recommendation (12).
+
 ## Team roles
+
 
 | Role | Member(s) | Responsibilities | Main files |
 |---|---|---|---|

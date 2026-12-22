@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include <stdint.h>
+#include <math.h>
 #include <string.h>
 
 /*
@@ -86,7 +87,7 @@ static bool valid_search_key(BookField field, SearchKey key)
         || field == BOOK_FIELD_AUTHOR) {
         return key.text_value != NULL;
     }
-    return true;
+    return field != BOOK_FIELD_PRICE || isfinite(key.double_value);
 }
 
 /*
@@ -127,7 +128,7 @@ const Book *catalog_linear_search(const Catalog *catalog,
 
 /*
  * Iterative binary search.
- * Best: Ω(1), Θ(1) for a match at the middle element.
+ * Best: Ω(1); for this first-match algorithm, most paths still shrink the range to a boundary.
  * Average: Θ(log n).
  * Worst: Θ(log n) for missing keys or duplicate-heavy searches.
  * Space: Θ(1). No recurrence.
@@ -217,7 +218,7 @@ static const Book *binary_search_recursive_range(const Book *array,
 
 /*
  * Recursive binary search.
- * Best: Ω(1), Θ(1) for a match at the middle element.
+ * Best: Ω(1); for this first-match algorithm, most paths still shrink the range to a boundary.
  * Average: Θ(log n).
  * Worst: Θ(log n). Duplicates continue in the left half.
  * Space: Θ(log n) recursion stack.
@@ -274,6 +275,9 @@ SearchStrategy catalog_decide_search(const Catalog *catalog,
         || benchmark == NULL
         || benchmark->field != field
         || benchmark->catalog_size != catalog_size(catalog)
+        || !isfinite(benchmark->linear_cost_per_query)
+        || !isfinite(benchmark->binary_cost_per_query)
+        || !isfinite(benchmark->sort_cost)
         || benchmark->linear_cost_per_query <= 0.0
         || benchmark->binary_cost_per_query <= 0.0
         || benchmark->sort_cost < 0.0

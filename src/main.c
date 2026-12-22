@@ -4,41 +4,114 @@
 #include "sort.h"
 
 #include <stdio.h>
+#include <limits.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+/* ASCII borders work in Codespaces, VS Code and ordinary terminals. */
 static void print_menu(void)
 {
-    puts("\nLibrary Book Catalog System");
-    puts("1 Generate seeded random catalog");
-    puts("2 Load catalog from CSV");
-    puts("3 Save catalog to CSV");
-    puts("4 List catalog");
-    puts("5 Add book");
-    puts("6 Remove book by ID");
-    puts("7 Sort catalog");
-    puts("8 Linear search");
-    puts("9 Binary searches");
-    puts("10 ISBN hash lookup");
-    puts("11 Divide-and-conquer vs greedy");
-    puts("12 Runtime search recommendation");
-    puts("0 Exit");
+    static const char *options[] = {
+        "1  Generate seeded random catalog",
+        "2  Load catalog from CSV",
+        "3  Save catalog to CSV",
+        "4  List catalog",
+        "5  Add book",
+        "6  Remove book by ID",
+        "7  Sort catalog",
+        "8  Linear search",
+        "9  Binary searches",
+        "10 ISBN hash lookup",
+        "11 Divide-and-conquer vs greedy",
+        "12 Runtime search recommendation",
+        "0  Exit"
+    };
+    size_t i;
+    puts("\n+---------------------------------------+");
+    printf("| %-37s |\n", "LIBRARY BOOK CATALOG SYSTEM");
+    puts("+---------------------------------------+");
+    for (i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
+        printf("| %-37s |\n", options[i]);
+    }
+    puts("+---------------------------------------+");
+}
+
+/* Print one catalog row, wrapping long values instead of cutting them off. */
+static void catalog_row(const char *cells[])
+{
+    static const int widths[] = {5, 19, 24, 14, 5, 10, 6};
+    size_t offsets[7] = {0};
+    bool more;
+    size_t i;
+
+    do {
+        more = false;
+        for (i = 0; i < 7; ++i) {
+            size_t remaining = strlen(cells[i] + offsets[i]);
+            size_t chunk = remaining < (size_t)widths[i]
+                         ? remaining : (size_t)widths[i];
+            /* Prefer whole words when the cell contains a space. */
+            if (remaining > chunk && cells[i][offsets[i] + chunk] != ' ') {
+                size_t cut = chunk;
+                while (cut > 0 && cells[i][offsets[i] + cut] != ' ') --cut;
+                if (cut > 0) chunk = cut;
+            }
+            printf("| %-*.*s ", widths[i], (int)chunk, cells[i] + offsets[i]);
+            offsets[i] += chunk;
+            while (cells[i][offsets[i]] == ' ') ++offsets[i];
+            if (cells[i][offsets[i]] != '\0') more = true;
+        }
+        puts("|");
+    } while (more);
+}
+
+static const char *catalog_border =
+    "+-------+---------------------+--------------------------+----------------+-------+------------+--------+";
+
+static void catalog_header(void)
+{
+    const char *headers[] = {"ID", "ISBN", "Title", "Author", "Year", "Price", "Copies"};
+    puts(catalog_border);
+    catalog_row(headers);
+    puts(catalog_border);
+}
+
+static void print_book_row(const Book *book)
+{
+    char id[32], year[32], price[32], copies[32];
+    snprintf(id, sizeof(id), "%d", book->book_id);
+    snprintf(year, sizeof(year), "%d", book->year);
+    snprintf(price, sizeof(price), "%.2f", book->price);
+    if (strlen(price) >= sizeof(price) - 1)
+        snprintf(price, sizeof(price), "%.6g", book->price);
+    snprintf(copies, sizeof(copies), "%d", book->copies_available);
+    const char *cells[] = {id, book->isbn, book->title,
+                          book->author, year, price, copies};
+    catalog_row(cells);
+    puts(catalog_border);
 }
 
 static void list_catalog(Catalog *catalog)
 {
     size_t i;
-
-    printf("Catalog size: %zu\n", catalog_size(catalog));
+    printf("\nBOOK CATALOG | Total books: %zu\n", catalog_size(catalog));
+    catalog_header();
     for (i = 0; i < catalog_size(catalog); ++i) {
         const Book *book = catalog_get(catalog, i);
-        if (book != NULL) {
-            printf("%d | %s | %s | %s | %d | %.2f | copies=%d\n",
-                   book->book_id, book->isbn, book->title,
-                   book->author, book->year, book->price,
-                   book->copies_available);
-        }
+        if (book != NULL) print_book_row(book);
+    }
+    if (catalog_size(catalog) == 0) puts("No books in the catalog.");
+}
+
+/* Reuse the catalog's border and headings for a single search match. */
+static void show_search_result(const char *method, const Book *book)
+{
+    printf("\n%s | %s\n", method, book == NULL ? "NOT FOUND" : "FOUND");
+    if (book != NULL) {
+        catalog_header();
+        print_book_row(book);
     }
 }
 
@@ -57,12 +130,17 @@ static const char *field_name(BookField field)
 
 static int read_int(const char *prompt)
 {
-    int value;
+    char token[64], *end;
+    long value;
     printf("%s", prompt);
-    if (scanf("%d", &value) != 1) {
-        return 0;
+    if (scanf("%63s", token) != 1) return INT_MIN;
+    errno = 0;
+    value = strtol(token, &end, 10);
+    if (errno || *end || value < INT_MIN || value > INT_MAX) {
+        puts("Please enter a valid integer.");
+        return INT_MIN;
     }
-    return value;
+    return (int)value;
 }
 
 static void add_demo_book(Catalog *catalog)
@@ -79,6 +157,10 @@ static void add_demo_book(Catalog *catalog)
     if (scanf("%lf", &book.price) != 1) book.price = -1.0;
     book.copies_available = read_int("Copies: ");
 
+    if (book.book_id == INT_MIN || book.year == INT_MIN || book.copies_available == INT_MIN) {
+        puts("Invalid numeric input.");
+        return;
+    }
     if (catalog_add(catalog, &book)) {
         puts("Book added.");
     } else {
@@ -107,10 +189,14 @@ static void sort_demo(Catalog *catalog)
     }
     if (catalog_sort(catalog, fields[field_choice - 1],
                      algorithms[algorithm_choice - 1], &ctx)) {
-        printf("Sorted by %s; comparisons=%llu moves=%llu CPU=%.9f sec\n",
-               field_name(fields[field_choice - 1]),
-               ctx.comparisons, ctx.swaps_or_moves,
-               ctx.elapsed_seconds);
+        printf("\nSORT RESULT | Field: %s\n", field_name(fields[field_choice - 1]));
+        puts("+----------------------+------------------------+");
+        printf("| %-20s | %22s |\n", "Metric", "Result");
+        puts("+----------------------+------------------------+");
+        printf("| %-20s | %22llu |\n", "Comparisons", ctx.comparisons);
+        printf("| %-20s | %22llu |\n", "Moves", ctx.swaps_or_moves);
+        printf("| %-20s | %22.9f |\n", "CPU time (seconds)", ctx.elapsed_seconds);
+        puts("+----------------------+------------------------+");
     } else {
         puts("Sort failed (invalid choice or allocation failure).");
     }
@@ -125,11 +211,8 @@ static void linear_search_demo(Catalog *catalog)
 
     key.integer_value = id;
     found = catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx);
-    if (found != NULL) {
-        printf("Found %s (comparisons=%llu)\n", found->title, ctx.comparisons);
-    } else {
-        printf("Not found (comparisons=%llu)\n", ctx.comparisons);
-    }
+    show_search_result("LINEAR SEARCH", found);
+    printf("Comparisons: %llu\n", ctx.comparisons);
 }
 
 static void binary_search_demo(Catalog *catalog)
@@ -148,10 +231,14 @@ static void binary_search_demo(Catalog *catalog)
     key.integer_value = id;
     iterative = catalog_binary_search_iterative(catalog, BOOK_FIELD_ID, key, &ctx1);
     recursive = catalog_binary_search_recursive(catalog, BOOK_FIELD_ID, key, &ctx2);
-    printf("Iterative: %s (comparisons=%llu)\n",
-           iterative == NULL ? "not found" : iterative->title, ctx1.comparisons);
-    printf("Recursive: %s (comparisons=%llu)\n",
-           recursive == NULL ? "not found" : recursive->title, ctx2.comparisons);
+    show_search_result("BINARY SEARCH (ITERATIVE)", iterative);
+    show_search_result("BINARY SEARCH (RECURSIVE)", recursive);
+    puts("+-------------------+----------------------+");
+    printf("| %-17s | %20s |\n", "Method", "Comparisons");
+    puts("+-------------------+----------------------+");
+    printf("| %-17s | %20llu |\n", "Iterative", ctx1.comparisons);
+    printf("| %-17s | %20llu |\n", "Recursive", ctx2.comparisons);
+    puts("+-------------------+----------------------+");
 }
 
 static void isbn_demo(Catalog *catalog)
@@ -160,11 +247,7 @@ static void isbn_demo(Catalog *catalog)
     printf("ISBN: ");
     if (scanf("%19s", isbn) == 1) {
         const Book *found = catalog_find_by_isbn(catalog, isbn);
-        if (found != NULL) {
-            printf("Found: %s by %s\n", found->title, found->author);
-        } else {
-            puts("ISBN not found.");
-        }
+        show_search_result("ISBN HASH LOOKUP", found);
     }
 }
 
@@ -176,8 +259,14 @@ static void dcg_demo(void)
     AcquisitionResult greedy = greedy_acquisition(small, 3, 50);
     AcquisitionResult dc = dc_acquisition(small, 3, 50);
 
-    printf("Counterexample budget=50: greedy=%d DC=%d gap=%d\n",
-           greedy.value, dc.value, dc.value - greedy.value);
+    puts("\nACQUISITION COMPARISON | Budget: 50");
+    puts("+---------------------+--------------+");
+    printf("| %-19s | %12s |\n", "Method", "Demand");
+    puts("+---------------------+--------------+");
+    printf("| %-19s | %12d |\n", "Greedy", greedy.value);
+    printf("| %-19s | %12d |\n", "Divide-and-conquer", dc.value);
+    printf("| %-19s | %12d |\n", "Difference", dc.value - greedy.value);
+    puts("+---------------------+--------------+");
 }
 
 /*
@@ -213,20 +302,21 @@ static double measure_sort_cost(Catalog *catalog)
     CmpCtx ctx;
 
     for (;;) {
-        clock_t start = clock();
+        clock_t ticks = 0;
         double elapsed;
         size_t i;
 
-        /* Sorting by price, then by ID, so every sort gets scrambled input. */
+        /* Only the ID sort is timed; price sort prepares scrambled input. */
         for (i = 0; i < rounds; ++i) {
-            if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_QUICK, &ctx)
-                || !catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx)) {
-                return -1.0;
-            }
+            clock_t start;
+            if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_QUICK, &ctx)) return -1.0;
+            start = clock();
+            if (!catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx)) return -1.0;
+            ticks += clock() - start;
         }
-        elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        elapsed = (double)ticks / CLOCKS_PER_SEC;
         if (elapsed >= MIN_MEASURE_SECONDS || rounds >= 1000000u) {
-            return elapsed / (double)(2 * rounds);
+            return elapsed / (double)rounds;
         }
         rounds *= 2;
     }

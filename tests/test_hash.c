@@ -29,6 +29,12 @@ int main(void)
     assert(hash_find(table, "D", &position));
     assert(position == 13);
 
+    hash_clear(table);
+    assert(hash_size(table) == 0);
+    assert(hash_tombstone_count(table) == 0);
+    assert(!hash_find(table, "C", &position));
+    assert(hash_insert(table, "C", 100));
+    assert(hash_find(table, "C", &position) && position == 100);
     hash_destroy(table);
     puts("test_hash.c: PASS");
     return 0;

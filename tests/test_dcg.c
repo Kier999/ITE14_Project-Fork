@@ -59,6 +59,12 @@ int main(void)
     assert(dc_acquisition(counterexample, 3, 0).value == 0);
     assert(greedy_acquisition(counterexample, 3, 0).value == 0);
 
+    {
+        AcquisitionItem free_items[] = {{0, 5}, {0, 7}, {1, 9}};
+        assert(greedy_acquisition(free_items, 3, 0).value == 12);
+        assert(dc_acquisition(free_items, 3, 0).value == 12);
+    }
+
     /* 300 random small cases: D&C must equal brute force, greedy never beats it. */
     {
         unsigned int state = 12345u;

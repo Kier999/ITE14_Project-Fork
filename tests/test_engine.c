@@ -66,6 +66,36 @@ int main(void)
     assert(catalog_size(loaded) == 1);
     assert(catalog_find_by_isbn(loaded, "ISBN-B") != NULL);
 
+    /* Regression: adding right after sort must not write past capacity. */
+    {
+        Book c = make_book(3, "ISBN-C", "New book", 2024, 12.0);
+        assert(catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx));
+        assert(catalog_add(catalog, &c));
+        assert(catalog_find_by_isbn(catalog, "ISBN-C") != NULL);
+        assert(catalog_sorted_field(catalog) == BOOK_FIELD_NONE);
+        catalog_clear(catalog);
+        assert(catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx));
+        assert(catalog_add(catalog, &c));
+        assert(catalog_find_by_isbn(catalog, "ISBN-C") != NULL);
+
+        /* Malformed CSV must not replace the current catalog. */
+        FILE *bad = fopen("build/test_engine_catalog.csv", "w");
+        assert(bad != NULL);
+        fputs("book_id,isbn,title,author,category,year,price,copies_available\n"
+              "4oops,ISBN-D,Title,Author,Category,2024,10,1\n", bad);
+        assert(fclose(bad) == 0);
+        assert(!catalog_load_csv(catalog, "build/test_engine_catalog.csv"));
+        assert(catalog_size(catalog) == 1);
+        assert(catalog_find_by_isbn(catalog, "ISBN-C") != NULL);
+
+        /* Commas and escaped quotation marks round-trip. */
+        Book quoted = make_book(4, "ISBN-D", "C, a \"guide\"", 2024, 10.0);
+        assert(catalog_add(catalog, &quoted));
+        assert(catalog_save_csv(catalog, "build/test_engine_catalog.csv"));
+        assert(catalog_load_csv(loaded, "build/test_engine_catalog.csv"));
+        assert(strcmp(catalog_find_by_isbn(loaded, "ISBN-D")->title, quoted.title) == 0);
+    }
+
     assert(catalog_generate_random(catalog, 100, 2026u));
     assert(catalog_size(catalog) == 100);
     assert(catalog_sorted_field(catalog) == BOOK_FIELD_NONE);
