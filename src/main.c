@@ -34,6 +34,41 @@ static void metric_row(const char *label, const char *value)
     printf("| %-26s | %-27s |\n", label, value);
 }
 
+/* CPU measurements use clock(), not wall-clock or terminal printing time. */
+static double cpu_seconds_since(clock_t start)
+{
+    clock_t finish = clock();
+    if (start == (clock_t)-1 || finish == (clock_t)-1 || finish < start)
+        return -1.0;
+    return (double)(finish - start) / CLOCKS_PER_SEC;
+}
+
+static void metric_time_pair(const char *label, double seconds)
+{
+    char value[64];
+    if (seconds < 0.0)
+        snprintf(value, sizeof(value), "Unavailable");
+    else {
+        int written = snprintf(value, sizeof(value), "%.6f / %.3f",
+                               seconds * 1000.0, seconds * 1e6);
+        if (written > 27)
+            snprintf(value, sizeof(value), "%.5g / %.5g", seconds * 1000.0, seconds * 1e6);
+    }
+    metric_row(label, value);
+}
+
+static void show_acquisition_timings(const char *method, double greedy, double exact)
+{
+    puts("\nACQUISITION CPU TIME | Measured algorithm calls");
+    metric_border();
+    metric_row("Method", "Milliseconds / microseconds");
+    metric_border();
+    metric_time_pair("Greedy", greedy);
+    metric_time_pair(method, exact);
+    metric_border();
+    puts("Single very fast calls may display zero at the clock's resolution.");
+}
+
 static void print_menu(void)
 {
     static const char *options[] = {
@@ -119,16 +154,59 @@ static void print_book_row(const Book *book)
     puts(catalog_border);
 }
 
+static int read_int(const char *prompt);
+
+/* Pagination changes only the displayed range, never the catalog order. */
 static void list_catalog(Catalog *catalog)
 {
-    size_t i;
-    printf("\nBOOK CATALOG | Total books: %zu\n", catalog_size(catalog));
-    catalog_header();
-    for (i = 0; i < catalog_size(catalog); ++i) {
-        const Book *book = catalog_get(catalog, i);
-        if (book != NULL) print_book_row(book);
+    enum { PAGE_SIZE = 20 };
+    const size_t total = catalog_size(catalog);
+    if (total == 0) {
+        puts("\nBOOK CATALOG | Total books: 0");
+        puts("No books in the catalog.");
+        return;
     }
-    if (catalog_size(catalog) == 0) puts("No books in the catalog.");
+    const size_t pages = (total - 1) / PAGE_SIZE + 1;
+    size_t page = 1;
+    for (;;) {
+        size_t start = (page - 1) * PAGE_SIZE;
+        size_t count = total - start < PAGE_SIZE ? total - start : PAGE_SIZE;
+        size_t end = start + count;
+
+        printf("\nBOOK CATALOG | Total books: %zu | Page %zu of %zu\n",
+               total, page, pages);
+        printf("Showing books %zu-%zu of %zu (20 books per page).\n",
+               start + 1, end, total);
+        catalog_header();
+        for (size_t i = start; i < end; ++i) {
+            const Book *book = catalog_get(catalog, i);
+            if (book != NULL) print_book_row(book);
+        }
+        for (;;) {
+            menu_border(52);
+            menu_line(52, "1 Next page      2 Previous page");
+            menu_line(52, "3 Jump to page   4 First page   5 Last page");
+            menu_line(52, "0 Back to main menu");
+            menu_border(52);
+            int choice = read_int("Choose page action: ");
+            if (choice == 0 || feof(stdin)) return;
+            if (choice == 1 && page < pages) { ++page; break; }
+            if (choice == 2 && page > 1) { --page; break; }
+            if (choice == 3) {
+                int requested = read_int("Enter page number: ");
+                if (feof(stdin)) return;
+                if (requested > 0 && (size_t)requested <= pages) {
+                    page = (size_t)requested;
+                    break;
+                }
+                printf("Choose a page from 1 to %zu.\n", pages);
+            } else if (choice == 4) { page = 1; break; }
+            else if (choice == 5) { page = pages; break; }
+            else if (choice == 1) puts("You are already on the last page.");
+            else if (choice == 2) puts("You are already on the first page.");
+            else puts("Invalid page action.");
+        }
+    }
 }
 
 /* Reuse the catalog's border and headings for a single search match. */
@@ -458,6 +536,8 @@ static void sort_demo(Catalog *catalog)
         printf("| %-20s | %22llu |\n", "Swaps", ctx.swaps);
         printf("| %-20s | %22llu |\n", "Moves", ctx.swaps_or_moves);
         printf("| %-20s | %22.9f |\n", "CPU time (seconds)", ctx.elapsed_seconds);
+        printf("| %-20s | %22.6f |\n", "CPU time (ms)", ctx.elapsed_seconds * 1000.0);
+        printf("| %-20s | %22.3f |\n", "CPU time (us)", ctx.elapsed_seconds * 1e6);
         puts("+----------------------+------------------------+");
     } else {
         puts("Sort failed (invalid choice or allocation failure).");
@@ -472,13 +552,17 @@ static void linear_search_demo(Catalog *catalog)
     const Book *found;
 
     key.integer_value = id;
+    clock_t start = clock();
     found = catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx);
+    double seconds = cpu_seconds_since(start);
     show_search_result("LINEAR SEARCH", found);
     char comparison[32];
     snprintf(comparison, sizeof(comparison), "%llu", ctx.comparisons);
     metric_border();
     metric_row("Comparisons", comparison);
+    metric_time_pair("CPU time (ms / us)", seconds);
     metric_border();
+    puts("A zero timing means the call was too fast for clock() to resolve.");
 }
 
 static void binary_search_demo(Catalog *catalog)
@@ -495,8 +579,12 @@ static void binary_search_demo(Catalog *catalog)
     } //k added
 
     key.integer_value = id;
+    clock_t start = clock();
     iterative = catalog_binary_search_iterative(catalog, BOOK_FIELD_ID, key, &ctx1);
+    double iterative_seconds = cpu_seconds_since(start);
+    start = clock();
     recursive = catalog_binary_search_recursive(catalog, BOOK_FIELD_ID, key, &ctx2);
+    double recursive_seconds = cpu_seconds_since(start);
     show_search_result("BINARY SEARCH (ITERATIVE)", iterative);
     show_search_result("BINARY SEARCH (RECURSIVE)", recursive);
     puts("+-------------------+----------------------+");
@@ -505,6 +593,13 @@ static void binary_search_demo(Catalog *catalog)
     printf("| %-17s | %20llu |\n", "Iterative", ctx1.comparisons);
     printf("| %-17s | %20llu |\n", "Recursive", ctx2.comparisons);
     puts("+-------------------+----------------------+");
+    metric_border();
+    metric_row("Method", "CPU time (ms / us)");
+    metric_border();
+    metric_time_pair("Iterative", iterative_seconds);
+    metric_time_pair("Recursive", recursive_seconds);
+    metric_border();
+    puts("A zero timing means the call was too fast for clock() to resolve.");
 }
 
 static void isbn_demo(Catalog *catalog)
@@ -513,7 +608,9 @@ static void isbn_demo(Catalog *catalog)
     printf("ISBN: ");
     if (scanf("%19s", isbn) == 1) {
         CatalogHashLookupStats stats;
+        clock_t start = clock();
         const Book *found = catalog_find_by_isbn_with_stats(catalog, isbn, &stats);
+        double seconds = cpu_seconds_since(start);
         show_search_result("ISBN HASH LOOKUP", found);
 
         char value[64];
@@ -534,7 +631,9 @@ static void isbn_demo(Catalog *catalog)
         snprintf(value, sizeof(value), "%.4f",
                  stats.capacity ? (double)stats.occupied / stats.capacity : 0.0);
         metric_row("Load factor (occupied/cap)", value);
+        metric_time_pair("CPU time (ms / us)", seconds);
         metric_border();
+        puts("A zero timing means the call was too fast for clock() to resolve.");
         puts("Probe = one inspected slot (including the matching or empty slot).");
         puts("Collision = a mismatching occupied slot or tombstone passed.");
         puts("Linear probing checks the next slot, wrapping around the table.");
@@ -796,6 +895,7 @@ static void knapsack_demo(void)
            "0/1 knapsack", optimal_count, optimal_cost, divide.value, budget - optimal_cost);
     puts("+----------------------+-------+-----------+--------+--------+");
 
+    show_acquisition_timings("D&C verification", greedy.elapsed_seconds, divide.elapsed_seconds);
     printf("D&C verifies the optimal demand: %d\n", divide.value);
     puts("");
     menu_border(72);
@@ -1025,6 +1125,7 @@ static void dcg_demo(void)
     metric_row("Demand difference", difference);
     metric_row("Optimality gap", gap_text);
     metric_border();
+    show_acquisition_timings("Divide-and-conquer", greedy.elapsed_seconds, dc.elapsed_seconds);
     show_dcg_selections(items, (size_t)count, greedy_chosen, dc_chosen);
     show_dcg_formulas(items, (size_t)count, budget,
                       !custom_budget && (choice == 2 || choice == 3), greedy, dc);
@@ -1170,14 +1271,11 @@ static void strategy_demo(Catalog *catalog)
     char value[64];
     printf("\nSEARCH COSTS | %zu books\n", n);
     metric_border();
-    metric_row("Metric", "CPU time (microseconds)");
+    metric_row("Metric", "CPU time (ms / us)");
     metric_border();
-    snprintf(value, sizeof(value), "%.3f", sort_cost * 1e6);
-    metric_row("One sort by ID", value);
-    snprintf(value, sizeof(value), "%.4f", linear_cost * 1e6);
-    metric_row("One linear search", value);
-    snprintf(value, sizeof(value), "%.4f", binary_cost * 1e6);
-    metric_row("One binary search", value);
+    metric_time_pair("One sort by ID", sort_cost);
+    metric_time_pair("One linear search", linear_cost);
+    metric_time_pair("One binary search", binary_cost);
     metric_border();
     if (linear_cost > binary_cost) {
         snprintf(value, sizeof(value), "About %.0f searches", sort_cost / (linear_cost - binary_cost));
@@ -1188,16 +1286,13 @@ static void strategy_demo(Catalog *catalog)
     metric_border();
     printf("\nESTIMATED COSTS | %d searches\n", queries);
     metric_border();
-    metric_row("Strategy", "CPU time (microseconds)");
+    metric_row("Strategy", "CPU time (ms / us)");
     metric_border();
-    snprintf(value, sizeof(value), "%.3f", linear_cost * queries * 1e6);
-    metric_row("Linear only", value);
+    metric_time_pair("Linear only", linear_cost * queries);
     if (catalog_sorted_field(catalog) == BOOK_FIELD_ID) {
-        snprintf(value, sizeof(value), "%.3f", binary_cost * queries * 1e6);
-        metric_row("Binary (already sorted)", value);
+        metric_time_pair("Binary (already sorted)", binary_cost * queries);
     } else {
-        snprintf(value, sizeof(value), "%.3f", (sort_cost + binary_cost * queries) * 1e6);
-        metric_row("Sort + binary", value);
+        metric_time_pair("Sort + binary", sort_cost + binary_cost * queries);
     }
     metric_border();
     metric_row("Recommended", strategy == SEARCH_LINEAR ? "Linear search" : "Binary search");

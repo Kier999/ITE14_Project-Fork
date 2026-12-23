@@ -67,7 +67,7 @@ From the project root, run `make run`.
 
 - Option **1** asks how many books to generate (1–10,000), using the fixed seed 2026.
 - Option **3** saves your current catalog to a CSV path you type (for example, `books_1000.csv`).
-- Option **4** lists every book and shows the total count.
+- Option **4** shows 20 books per page, total count, and the current page. Use 1 for next, 2 for previous, 3 to jump to a page, 4 for first, 5 for last, and 0 to return to the main menu.
 - Option **13** executes the same benchmark harness as `make bench`, prints the measurement tables, and exports both the results and the exact inputs. It does not replace the catalog you are currently working with.
 - Option **14** opens a menu of all 20 generated CSV files. Choices 1–13 load the original book datasets into the catalog and preview the first 10 books. Choices 14–20 view the hash/acquisition input records and the five benchmark measurement CSVs, 20 rows per page, without replacing the catalog.
 
@@ -90,7 +90,7 @@ The same run also writes the following **input datasets**, separately from the m
 | `dataset_hash_operations.csv` | Exact measured key operations in order, grouped by target load, with expected outcomes |
 | `dataset_acquisition_items.csv` | Individual item prices, demands, seed, and budget for every random/correlated experiment and the hand-made counterexample |
 
-The book datasets can be opened in Excel/VS Code, loaded through menu option 14 by number, or loaded through option 2 by supplying their paths. For example, after running the benchmarks, select option 14, then choice 12 (random - 5000 books). The exact original input order is imported, and the first 10 records are displayed. Menu option 4 lists all 5,000 books; options 7–10 allow you to sort and search them. Loading replaces the current catalog, so save it first if needed. Loading does not certify a sorted state; use option 7 before binary search.
+The book datasets can be opened in Excel/VS Code, loaded through menu option 14 by number, or loaded through option 2 by supplying their paths. For example, after running the benchmarks, select option 14, then choice 12 (random - 5000 books). The exact original input order is imported, and the first 10 records are displayed. Menu option 4 lets you browse all 5,000 books in 250 pages of 20; options 7–10 allow you to sort and search them. Loading replaces the current catalog, so save it first if needed. Loading does not certify a sorted state; use option 7 before binary search.
 
 The hash and acquisition inputs and benchmark measurements have different CSV formats because they are not regular catalog records. With option 14, select entries 14–20 to explore them without changing your book catalog. Entry 15 opens the acquisition case loader; the other entries open the original CSV viewer. Enter 1 for the next CSV page or 0 to return to the main menu. If a file has not been created, run option 13 or `make bench` first.
 
@@ -98,7 +98,7 @@ Sorting measurements cover 100, 500, 1,000, and 5,000 records across sorted, rev
 
 Hash comparisons use average probes per operation at target loads 0.25, 0.50, 0.75, and 0.90; the fixed capacity is 1009. The hash benchmark checks each lookup, deletion, and the surviving probe chains.
 
-All CPU timings are measured with `clock()` and are reported as newly measured values, not preselected benchmark claims. The data are synthetic, not an actual library's records. Timings depend on the machine. Running benchmarks again replaces the CSVs, and `make clean` deletes them. The generated `results/` folder is ignored by Git by default; to share the benchmark evidence on GitHub after reviewing it, use `git add -f results/*.csv` and commit it. Alternatively, share the CSVs directly.
+All CPU timings are measured with `clock()` and are reported as newly measured values, not preselected benchmark claims. The data are synthetic, not an actual library's records. Timings depend on the machine. Running benchmarks again replaces the CSVs. `make clean` removes the build/ directory only and preserves all files in results/. The generated `results/` folder is ignored by Git by default; to share the benchmark evidence on GitHub after reviewing it, use `git add -f results/*.csv` and commit it. Alternatively, share the CSVs directly.
 
 ## Demo checklist
 
@@ -251,3 +251,29 @@ by this version. The earlier supplied results and the revised benchmark
 do not reproduce every old slide number. Use option 15, choice 1, to
 replace outdated slide numbers with the latest real measurements. The
 measured CPU times vary; input changes can also affect operation counts.
+
+### Catalog pagination and timing units
+
+Option 4 shows 20 records at a time and supports next/previous, page jump,
+first and last page. Changing the displayed page does not change the
+catalog, sort order, or saved dataset.
+
+The live sorting, linear search, binary search, ISBN lookup, acquisition,
+knapsack comparison, and runtime search recommendation display CPU
+timings in milliseconds (ms) and microseconds (us). One millisecond is
+1,000 microseconds. Single very fast searches can read zero because
+`clock()` has finite resolution. Use repeated benchmark averages for
+more dependable comparisons. The 0/1 knapsack demonstration reports the
+greedy and D&C verification routines' timing, not the teaching table.
+The benchmark and presentation evidence show converted timings; the
+existing CSV columns remain in seconds so previous tools remain compatible.
+Search totals are estimated from measured component costs, and per-sort
+and acquisition benchmark timings are averages, not total run duration.
+The benchmark also prints the total CPU time for the entire benchmark run
+(including dataset generation/export and overhead).
+
+`make clean` only removes compiled files and temporary test outputs under
+`build/`; it deliberately leaves `results/` and its CSVs alone.
+`make bench` or option 13 still overwrites the named benchmark outputs,
+so commit or copy a run before rerunning if you need its exact historical
+measurements.

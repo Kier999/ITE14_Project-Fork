@@ -120,4 +120,4 @@ test: $(BUILD_DIR)/test_hash $(BUILD_DIR)/test_sort $(BUILD_DIR)/test_engine $(B
 
 clean:
 	rm -rf $(BUILD_DIR)
-	rm -f $(RESULT_DIR)/*.csv build/test_engine_catalog.csv build/test_integration.csv
+	@echo "Build cleaned; benchmark CSV files in $(RESULT_DIR)/ preserved."

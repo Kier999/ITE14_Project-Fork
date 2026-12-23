@@ -43,6 +43,15 @@ static bool close_result(FILE *file)
     return ok;
 }
 
+/* The CSVs retain seconds as their canonical timing unit. */
+static void format_ms_us(char value[32], double seconds)
+{
+    int written = snprintf(value, 32, "%.6f / %.3f",
+                           seconds * 1000.0, seconds * 1e6);
+    if (written > 24)
+        snprintf(value, 32, "%.5g / %.5g", seconds * 1000.0, seconds * 1e6);
+}
+
 #define SORT_SIZES_COUNT 4
 #define SORT_REPEATS 3
 
@@ -146,8 +155,9 @@ static bool benchmark_sorting(void)
     size_t si, ai, pi;
 
     static const char *border =
-        "+----------+-----------------+--------+--------------+--------------+--------------+--------------+";
-    puts("\nSORTING BENCHMARK | Averages of 3 runs");
+        "+----------+-----------------+--------+--------------------------+--------------+--------------+--------------+";
+    puts("\nSORTING BENCHMARK | Average CPU time per sort (3 runs)");
+    puts("CPU time: milliseconds / microseconds (1 ms = 1000 us).");
     if (csv == NULL) {
         return false;
     }
@@ -156,8 +166,8 @@ static bool benchmark_sorting(void)
     for (pi = 1; pi <= 3; ++pi) {
         printf("\nInput pattern: %s\n", pattern_name((int)pi));
         puts(border);
-        printf("| %-8s | %-15s | %6s | %12s | %12s | %12s | %12s |\n",
-               "Pattern", "Algorithm", "Books", "CPU (sec)", "Comparisons", "Moves", "Swaps");
+        printf("| %-8s | %-15s | %6s | %24s | %12s | %12s | %12s |\n",
+               "Pattern", "Algorithm", "Books", "CPU (ms / us)", "Comparisons", "Moves", "Swaps");
         puts(border);
         for (ai = 0; ai < sizeof(algorithms) / sizeof(algorithms[0]); ++ai) {
             for (si = 0; si < SORT_SIZES_COUNT; ++si) {
@@ -200,9 +210,11 @@ static bool benchmark_sorting(void)
                 comparisons /= SORT_REPEATS;
                 moves /= SORT_REPEATS;
                 swaps /= SORT_REPEATS;
-                printf("| %-8s | %-15s | %6zu | %12.9f | %12llu | %12llu | %12llu |\n",
+                char duration[32];
+                format_ms_us(duration, seconds);
+                printf("| %-8s | %-15s | %6zu | %24s | %12llu | %12llu | %12llu |\n",
                        pattern_name((int)pi), algorithm_name(algorithms[ai]),
-                       sort_sizes[si], seconds,
+                       sort_sizes[si], duration,
                        (unsigned long long)comparisons,
                        (unsigned long long)moves,
                        (unsigned long long)swaps);
@@ -402,9 +414,9 @@ static bool benchmark_search_break_even(void)
     }
 
     printf("catalog size:            %zu books\n", length);
-    printf("one sort (avg of %d):    %.3f microseconds\n", SORT_RUNS, sort_cost * 1e6);
-    printf("one linear search (avg): %.3f microseconds\n", linear_cost * 1e6);
-    printf("one binary search (avg): %.3f microseconds\n", binary_cost * 1e6);
+    printf("one sort (avg of %d):    %.6f ms / %.3f us\n", SORT_RUNS, sort_cost * 1000.0, sort_cost * 1e6);
+    printf("one linear search (avg): %.6f ms / %.3f us\n", linear_cost * 1000.0, linear_cost * 1e6);
+    printf("one binary search (avg): %.6f ms / %.3f us\n", binary_cost * 1000.0, binary_cost * 1e6);
     if (linear_cost > binary_cost) {
         printf("break-even: sorting pays off after about %.0f queries\n",
                sort_cost / (linear_cost - binary_cost));
@@ -443,11 +455,11 @@ static bool benchmark_search_break_even(void)
     benchmark.sort_cost = sort_cost;
 
     /* The catalog is unsorted by ID here, so the decision includes sort_cost. */
-    const char *border = "+----------+---------------+---------------+-----------------------+";
-    puts("\nSEARCH STRATEGY COMPARISON | CPU seconds");
+    const char *border = "+----------+--------------------------+--------------------------+-----------------------+";
+    puts("\nSEARCH STRATEGY COMPARISON | Estimated total CPU time (ms / us)");
     puts(border);
-    printf("| %8s | %13s | %13s | %-21s |\n",
-           "Queries", "Linear", "Sort + binary", "Recommended");
+    printf("| %8s | %24s | %24s | %-21s |\n",
+           "Queries", "Linear (ms / us)", "Sort+binary (ms / us)", "Recommended");
     puts(border);
     for (q = 1; q <= 4096; q *= 2) {
         bool needs_sort = false;
@@ -458,8 +470,11 @@ static bool benchmark_search_break_even(void)
         double linear_total = linear_cost * (double)q;
         double binary_total = sort_cost + binary_cost * (double)q;
 
-        printf("| %8zu | %13.9f | %13.9f | %-21s |\n",
-               q, linear_total, binary_total, name);
+        char linear_duration[32], binary_duration[32];
+        format_ms_us(linear_duration, linear_total);
+        format_ms_us(binary_duration, binary_total);
+        printf("| %8zu | %24s | %24s | %-21s |\n",
+               q, linear_duration, binary_duration, name);
         if (csv != NULL) {
             fprintf(csv, "%zu,%.9f,%.9f,%s\n", q, linear_total, binary_total, name);
         }
@@ -533,12 +548,13 @@ static bool benchmark_dcg(void)
     double trial_gaps[2][sizeof(sizes) / sizeof(sizes[0])][SEEDS] = {{{0}}};
 
     static const char *border =
-        "+----------------+-------+-----------+-----------+-----------+----------+----------+--------------+--------------+";
+        "+----------------+-------+-----------+-----------+-----------+----------+----------+--------------------------+--------------------------+";
     puts("\nDIVIDE-AND-CONQUER VS GREEDY");
     puts("Budget = one third of total price; average of 5 seeds (except counterexample).");
+    puts("Average CPU time per acquisition: milliseconds / microseconds.");
     puts(border);
-    printf("| %-14s | %5s | %9s | %9s | %9s | %8s | %8s | %12s | %12s |\n",
-           "Case", "Items", "Budget", "Greedy", "D&C", "Avg gap%", "Max gap%", "Greedy(s)", "D&C(s)");
+    printf("| %-14s | %5s | %9s | %9s | %9s | %8s | %8s | %24s | %24s |\n",
+           "Case", "Items", "Budget", "Greedy", "D&C", "Avg gap%", "Max gap%", "Greedy (ms / us)", "D&C (ms / us)");
     puts(border);
     if (!csv || !dataset) {
         if (csv) fclose(csv);
@@ -564,11 +580,14 @@ static bool benchmark_dcg(void)
         counter_optimal = divide.value;
         double gt = dcg_time(greedy_acquisition, trap, 3, 50);
         double dt = dcg_time(dc_acquisition, trap, 3, 50);
-        printf("| %-14s | %5d | %9d | %9d | %9d | %8.1f | %8.1f | %12.9f | %12.9f |\n",
+        char greedy_duration[32], dc_duration[32];
+        format_ms_us(greedy_duration, gt);
+        format_ms_us(dc_duration, dt);
+        printf("| %-14s | %5d | %9d | %9d | %9d | %8.1f | %8.1f | %24s | %24s |\n",
                "counterexample", 3, 50, greedy.value, divide.value,
                100.0 * (divide.value - greedy.value) / divide.value,
                100.0 * (divide.value - greedy.value) / divide.value,
-               gt, dt);
+               greedy_duration, dc_duration);
         if (csv != NULL) {
             fprintf(csv, "counterexample,3,50,%d,%d,%.4f,%.4f,%.9f,%.9f\n",
                     greedy.value, divide.value,
@@ -615,9 +634,12 @@ static bool benchmark_dcg(void)
                 gt += dcg_time(greedy_acquisition, items, sizes[s], budget);
                 dt += dcg_time(dc_acquisition, items, sizes[s], budget);
             }
-            printf("| %-14s | %5zu | %9.1f | %9.1f | %9.1f | %8.3f | %8.3f | %12.9f | %12.9f |\n",
+            char greedy_duration[32], dc_duration[32];
+            format_ms_us(greedy_duration, gt / SEEDS);
+            format_ms_us(dc_duration, dt / SEEDS);
+            printf("| %-14s | %5zu | %9.1f | %9.1f | %9.1f | %8.3f | %8.3f | %24s | %24s |\n",
                    kind_names[k], sizes[s], budget_sum / SEEDS, gv / SEEDS, dv / SEEDS,
-                   gap_sum / SEEDS, gap_max, gt / SEEDS, dt / SEEDS);
+                   gap_sum / SEEDS, gap_max, greedy_duration, dc_duration);
             if (csv != NULL) {
                 fprintf(csv, "%s,%zu,%.2f,%.2f,%.2f,%.4f,%.4f,%.9f,%.9f\n",
                         kind_names[k], sizes[s], budget_sum / SEEDS, gv / SEEDS,
@@ -670,12 +692,26 @@ bool benchmark_run_all(void)
         return false;
     }
     puts("\nRunning benchmarks. This may take several seconds.");
+    clock_t start = clock();
     if (!benchmark_sorting() || !benchmark_hashing() ||
         !benchmark_search_break_even() || !benchmark_dcg()) {
         fprintf(stderr, "Benchmark did not finish. Some CSV files may be incomplete.\n");
         return false;
     }
+    clock_t finish = clock();
     puts("\nBenchmark complete! Open results/ in VS Code.");
+    if (start != (clock_t)-1 && finish != (clock_t)-1 && finish >= start) {
+        double elapsed = (double)(finish - start) / CLOCKS_PER_SEC;
+        puts("+---------------------------+------------------------+");
+        printf("| %-25s | %22.6f |\n", "Total benchmark CPU (s)", elapsed);
+        printf("| %-25s | %22.3f |\n", "Total benchmark CPU (ms)", elapsed * 1000.0);
+        printf("| %-25s | %22.3f |\n", "Total benchmark CPU (us)", elapsed * 1e6);
+        puts("+---------------------------+------------------------+");
+        puts("Total CPU includes dataset generation/export and benchmark overhead.");
+        puts("Per-algorithm timings above exclude CSV output.");
+    } else {
+        puts("Total benchmark CPU time unavailable.");
+    }
     puts("Measurements: sorting_bench.csv, hash_bench.csv, search_break_even.csv,");
     puts("              search_metrics.csv, dcg_bench.csv");
     puts("Use main menu option 15 to review the presentation evidence.");
@@ -719,13 +755,13 @@ static void evidence_search(void)
     puts("\nSLIDES 2, 6 AND 8 | SEARCH BREAK-EVEN");
     printf("%zu books; %zu sorts, %zu linear queries, %zu binary queries.\n",
            n, sorts, linear_queries, binary_queries);
-    const char *border = "+--------------------------+----------------+";
+    const char *border = "+--------------------------+----------------+----------------+";
     puts(border);
-    printf("| %-24s | %14s |\n", "Measured component", "Microseconds");
+    printf("| %-24s | %14s | %14s |\n", "Measured component", "Milliseconds", "Microseconds");
     puts(border);
-    printf("| %-24s | %14.3f |\n", "One sort (S)", s * 1e6);
-    printf("| %-24s | %14.3f |\n", "One linear search (L)", l * 1e6);
-    printf("| %-24s | %14.3f |\n", "One binary search (B)", b * 1e6);
+    printf("| %-24s | %14.6f | %14.3f |\n", "One sort (S)", s * 1000.0, s * 1e6);
+    printf("| %-24s | %14.6f | %14.3f |\n", "One linear search (L)", l * 1000.0, l * 1e6);
+    printf("| %-24s | %14.6f | %14.3f |\n", "One binary search (B)", b * 1000.0, b * 1e6);
     puts(border);
     puts("Linear total = Q * L; sort + binary total = S + Q * B.");
     if (l > b) {
@@ -737,16 +773,19 @@ static void evidence_search(void)
         puts("No break-even: measured binary cost is not lower than linear cost.");
     }
     puts("Totals below are estimated from measured component costs.");
-    border = "+----------+--------------+--------------+------------------+";
+    border = "+----------+--------------------------+--------------------------+------------------+";
     puts(border);
-    printf("| %8s | %12s | %12s | %-16s |\n",
-           "Queries", "Linear (ms)", "Sort+bin(ms)", "Cheaper");
+    printf("| %8s | %24s | %24s | %-16s |\n",
+           "Queries", "Linear (ms / us)", "Sort+bin (ms / us)", "Cheaper");
     puts(border);
     const size_t queries[] = {1, 64, 256, 512, 4096};
     for (size_t i = 0; i < sizeof(queries) / sizeof(queries[0]); ++i) {
         double lt = queries[i] * l, bt = s + queries[i] * b;
-        printf("| %8zu | %12.6f | %12.6f | %-16s |\n",
-               queries[i], lt * 1000, bt * 1000, lt <= bt ? "Linear" : "Sort + binary");
+        char linear_duration[32], binary_duration[32];
+        format_ms_us(linear_duration, lt);
+        format_ms_us(binary_duration, bt);
+        printf("| %8zu | %24s | %24s | %-16s |\n",
+               queries[i], linear_duration, binary_duration, lt <= bt ? "Linear" : "Sort + binary");
     }
     puts(border);
 }
@@ -764,10 +803,10 @@ static void evidence_sorting(void)
     puts("\nSLIDES 3, 6 AND 7 | SORTING 5,000 BOOKS");
     puts("Four sorting families, five implementations; averages of three runs.");
     const char *border =
-        "+----------+-----------------+-------------+-------------+-------------+-------------+";
+        "+----------+-----------------+--------------------------+-------------+-------------+-------------+";
     puts(border);
-    printf("| %-8s | %-15s | %11s | %11s | %11s | %11s |\n",
-           "Pattern", "Algorithm", "CPU (ms)", "Comparisons", "Moves", "Swaps");
+    printf("| %-8s | %-15s | %24s | %11s | %11s | %11s |\n",
+           "Pattern", "Algorithm", "CPU (ms / us)", "Comparisons", "Moves", "Swaps");
     puts(border);
     while (fgets(line, sizeof(line), file)) {
         if (sscanf(line, "%19[^,],%31[^,],%zu,%lf,%llu,%llu,%llu",
@@ -777,8 +816,10 @@ static void evidence_sorting(void)
         if (!strcmp(pattern, "random") && !strcmp(algorithm, "insertion") && n == 1000)
             random1000 = comparisons;
         if (n != 5000) continue;
-        printf("| %-8s | %-15s | %11.3f | %11llu | %11llu | %11llu |\n",
-               pattern, algorithm, seconds * 1000, comparisons, moves, swaps);
+        char duration[32];
+        format_ms_us(duration, seconds);
+        printf("| %-8s | %-15s | %24s | %11llu | %11llu | %11llu |\n",
+               pattern, algorithm, duration, comparisons, moves, swaps);
         ++rows;
         if (!strcmp(pattern, "sorted") && !strcmp(algorithm, "insertion"))
             sorted = comparisons;
@@ -802,7 +843,8 @@ static void evidence_sorting(void)
     printf("Work grew %.2fx; a 5x input predicts about 5^2 = 25x quadratic work.\n",
            (double)random5000 / random1000);
     printf("Recursive merge: %llu comparisons versus n * log2(n) ~ 61439.\n", merge);
-    printf("Fastest random case in this run: %s (%.3f ms).\n", fastest_name, fastest * 1000);
+    printf("Fastest random case in this run: %s (%.6f ms / %.3f us).\n",
+           fastest_name, fastest * 1000.0, fastest * 1e6);
     puts("Insertion: nearly sorted; merge/heap: O(n log n) worst case.");
     puts("Quick: O(n log n) average, O(n^2) worst case.");
     puts("Recursive merge uses stack frames; iterative merge avoids recursion.");
@@ -879,10 +921,10 @@ static void evidence_dcg(void)
     if (!file) return;
     puts("\nSLIDE 5 | DIVIDE-AND-CONQUER VS GREEDY");
     const char *border =
-        "+----------------+-------+------------+------------+------------+----------+";
+        "+----------------+-------+------------+------------+------------+----------+--------------------------+--------------------------+";
     puts(border);
-    printf("| %-14s | %5s | %10s | %10s | %10s | %8s |\n",
-           "Case", "Books", "Avg budget", "Greedy", "Optimal", "Avg gap%");
+    printf("| %-14s | %5s | %10s | %10s | %10s | %8s | %24s | %24s |\n",
+           "Case", "Books", "Avg budget", "Greedy", "Optimal", "Avg gap%", "Greedy (ms / us)", "D&C (ms / us)");
     puts(border);
     while (fgets(line, sizeof(line), file)) {
         if (sscanf(line, "%23[^,],%zu,%lf,%lf,%lf,%lf,%lf,%lf,%lf",
@@ -890,8 +932,11 @@ static void evidence_dcg(void)
                    &greedy_s, &exact_s) != 9) {
             fclose(file); puts(border); evidence_incomplete(); return;
         }
-        printf("| %-14s | %5zu | %10.2f | %10.2f | %10.2f | %8.4f |\n",
-               name, items, budget, greedy, exact, gap);
+        char greedy_duration[32], dc_duration[32];
+        format_ms_us(greedy_duration, greedy_s);
+        format_ms_us(dc_duration, exact_s);
+        printf("| %-14s | %5zu | %10.2f | %10.2f | %10.2f | %8.4f | %24s | %24s |\n",
+               name, items, budget, greedy, exact, gap, greedy_duration, dc_duration);
         ++rows;
     }
     fclose(file);
