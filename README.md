@@ -135,3 +135,12 @@ it is not the catalog's inventory (copies available). The separate
 acquisition dataset preserves the catalog's CSV format and sorting
 benchmark record size. The reported benchmark summary averages five
 trials per size and case; the loaded trial is an individual result.
+
+### Read benchmark tables in the terminal
+
+The benchmark and acquisition menus, individual sorting/search measurements,
+and acquisition comparisons use ASCII borders. Option 14 displays the saved
+CSV values in aligned, bordered columns, with 20 rows per page. If a table
+has too many columns for a normally sized terminal, it is split into
+stacked panels with matching original row numbers. The CSV contents,
+algorithm inputs, and benchmark calculations are unchanged.

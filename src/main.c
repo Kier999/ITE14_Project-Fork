@@ -12,6 +12,28 @@
 #include <time.h>
 
 /* ASCII borders work in Codespaces, VS Code and ordinary terminals. */
+static void menu_border(int width)
+{
+    putchar('+');
+    for (int i = 0; i < width + 2; ++i) putchar('-');
+    puts("+");
+}
+
+static void menu_line(int width, const char *text)
+{
+    printf("| %-*s |\n", width, text);
+}
+
+static void metric_border(void)
+{
+    puts("+----------------------------+-----------------------------+");
+}
+
+static void metric_row(const char *label, const char *value)
+{
+    printf("| %-26s | %-27s |\n", label, value);
+}
+
 static void print_menu(void)
 {
     static const char *options[] = {
@@ -146,42 +168,128 @@ static int read_int(const char *prompt)
     return (int)value;
 }
 
-/* Generated benchmark CSVs that are not book catalogs have their own
-   headers. Show the original records instead of importing them as books. */
+/* The benchmark writes plain CSV fields without quoted commas or newlines.
+   Preserve empty fields (e.g. the counterexample's seed). Catalog CSVs are
+   loaded via catalog_load_csv(), not through this viewer. */
+enum { CSV_PAGE_SIZE = 20, CSV_MAX_COLUMNS = 16, CSV_LINE_SIZE = 1024,
+       CSV_PANEL_WIDTH = 104, CSV_ROW_NUMBER_WIDTH = 6 };
+
+static size_t split_benchmark_row(char *line, char *fields[])
+{
+    size_t count = 1;
+    line[strcspn(line, "\r\n")] = '\0';
+    fields[0] = line;
+    for (char *c = line; *c != '\0'; ++c) {
+        if (*c == ',') {
+            if (count == CSV_MAX_COLUMNS) return 0;
+            *c = '\0';
+            fields[count++] = c + 1;
+        }
+    }
+    return count;
+}
+
+static void csv_panel_border(const int widths[], size_t first, size_t end)
+{
+    putchar('+');
+    for (int j = 0; j < CSV_ROW_NUMBER_WIDTH + 2; ++j) putchar('-');
+    putchar('+');
+    for (size_t col = first; col < end; ++col) {
+        for (int j = 0; j < widths[col] + 2; ++j) putchar('-');
+        putchar('+');
+    }
+    putchar('\n');
+}
+
+static void show_csv_page(char *headings[], char *cells[][CSV_MAX_COLUMNS],
+                          size_t columns, size_t rows, size_t shown)
+{
+    int widths[CSV_MAX_COLUMNS];
+
+    for (size_t col = 0; col < columns; ++col) {
+        widths[col] = (int)strlen(headings[col]);
+        for (size_t row = 0; row < rows; ++row) {
+            int length = (int)strlen(cells[row][col]);
+            if (length > widths[col]) widths[col] = length;
+        }
+    }
+
+    /* Wide tables (especially hash and DCG metrics) are split across
+       stacked panels, retaining each row index so no values are lost. */
+    for (size_t first = 0; first < columns;) {
+        size_t end = first;
+        int panel_width = CSV_ROW_NUMBER_WIDTH + 4;
+        while (end < columns &&
+               (end == first || panel_width + widths[end] + 3 <= CSV_PANEL_WIDTH)) {
+            panel_width += widths[end] + 3;
+            ++end;
+        }
+
+        printf("\nColumns %zu-%zu of %zu | Rows %zu-%zu\n",
+               first + 1, end, columns, shown + 1, shown + rows);
+        csv_panel_border(widths, first, end);
+        printf("| %*s ", CSV_ROW_NUMBER_WIDTH, "Row");
+        for (size_t col = first; col < end; ++col)
+            printf("| %-*s ", widths[col], headings[col]);
+        puts("|");
+        csv_panel_border(widths, first, end);
+        for (size_t row = 0; row < rows; ++row) {
+            printf("| %*zu ", CSV_ROW_NUMBER_WIDTH, shown + row + 1);
+            for (size_t col = first; col < end; ++col)
+                printf("| %-*s ", widths[col], cells[row][col]);
+            puts("|");
+        }
+        csv_panel_border(widths, first, end);
+        first = end;
+    }
+}
+
 static void view_benchmark_csv(const char *path)
 {
-    enum { PAGE_SIZE = 20 };
     FILE *file = fopen(path, "r");
-    char header[1024], line[1024];
-    size_t shown = 0;
-    bool more;
+    char header[CSV_LINE_SIZE], line[CSV_LINE_SIZE];
+    char page[CSV_PAGE_SIZE][CSV_LINE_SIZE];
+    char *headings[CSV_MAX_COLUMNS], *cells[CSV_PAGE_SIZE][CSV_MAX_COLUMNS];
+    size_t shown = 0, columns;
+    bool more, malformed = false;
 
     if (file == NULL) {
         printf("Could not open %s. Run option 13 (or make bench) first.\n", path);
         return;
     }
-    if (fgets(header, sizeof(header), file) == NULL) {
-        puts("CSV is empty or unreadable.");
+    if (fgets(header, sizeof(header), file) == NULL ||
+        (columns = split_benchmark_row(header, headings)) == 0) {
+        puts("CSV is empty or has an unreadable header.");
         fclose(file);
         return;
     }
     printf("\nCSV VIEWER | %s\n", path);
     more = fgets(line, sizeof(line), file) != NULL;
-    if (!more) {
-        puts("No data rows in this CSV.");
-    }
+    if (!more) puts("No data rows in this CSV.");
     while (more) {
-        size_t count = 0;
-        printf("\n%s", header);
-        if (strchr(header, '\n') == NULL) putchar('\n');
-        while (more && count < PAGE_SIZE) {
-            printf("%s", line);
-            if (strchr(line, '\n') == NULL) putchar('\n');
-            ++shown;
-            ++count;
+        size_t rows = 0;
+        while (more && rows < CSV_PAGE_SIZE) {
+            if (strchr(line, '\n') == NULL && !feof(file)) {
+                malformed = true;
+                break;
+            }
+            strcpy(page[rows], line);
+            if (split_benchmark_row(page[rows], cells[rows]) != columns) {
+                malformed = true;
+                break;
+            }
+            ++rows;
             more = fgets(line, sizeof(line), file) != NULL;
         }
-        printf("Rows shown so far: %zu%s\n", shown, more ? "" : " (end of file)");
+        if (rows > 0) {
+            show_csv_page(headings, cells, columns, rows, shown);
+            shown += rows;
+            printf("Rows shown so far: %zu%s\n", shown, more ? "" : " (end of file)");
+        }
+        if (malformed) {
+            puts("CSV has an unexpected or oversized row. Regenerate benchmarks with option 13.");
+            break;
+        }
         if (more && read_int("1 Next page, 0 Back to main menu: ") != 1) break;
     }
     if (ferror(file)) puts("A read error occurred while viewing the CSV.");
@@ -224,16 +332,29 @@ static void benchmark_dataset_menu(Catalog *catalog)
     char path[256];
     size_t i;
 
-    puts("\nBENCHMARK DATASETS AND RESULTS");
-    puts("Book datasets (1-13) LOAD into the catalog. Save your old catalog first if needed.");
-    puts("Other datasets and results (14-19) open in a CSV viewer without changing your catalog.");
+    puts("");
+    menu_border(54);
+    menu_line(54, "BENCHMARK DATASETS AND RESULTS");
+    menu_border(54);
     for (i = 0; i < total; ++i) {
-        if (i == 0) puts("\nSorting datasets:");
-        if (i == 12) puts("\nOther input datasets:");
-        if (i == 15) puts("\nBenchmark measurements:");
-        printf("  %2zu. %s\n", i + 1, entries[i].name);
+        char entry[80];
+        if (i == 0) menu_line(54, "SORTING DATASETS (load into catalog)");
+        if (i == 12) {
+            menu_border(54);
+            menu_line(54, "OTHER INPUT DATASETS");
+        }
+        if (i == 15) {
+            menu_border(54);
+            menu_line(54, "BENCHMARK MEASUREMENTS");
+        }
+        snprintf(entry, sizeof(entry), "%2zu. %s", i + 1, entries[i].name);
+        menu_line(54, entry);
     }
-    puts("   0. Back to main menu");
+    menu_border(54);
+    menu_line(54, " 0. Back to main menu");
+    menu_border(54);
+    puts("Entries 1-13 replace the catalog. Save your old catalog first if needed.");
+    puts("Entries 14-19 show benchmark data/results without changing your catalog.");
     choice = read_int("Choose a dataset or result: ");
     if (choice == 0) return;
     if (choice < 1 || (size_t)choice > total) {
@@ -292,8 +413,24 @@ static void add_demo_book(Catalog *catalog)
 
 static void sort_demo(Catalog *catalog)
 {
-    int field_choice = read_int("Field (1 ID, 2 ISBN, 3 title, 4 author, 5 year, 6 price): ");
-    int algorithm_choice = read_int("Algorithm (1 insertion, 2 merge-rec, 3 merge-it, 4 heap, 5 quick): ");
+    puts("");
+    menu_border(42);
+    menu_line(42, "SORT BY FIELD");
+    menu_border(42);
+    menu_line(42, "1 ID      2 ISBN      3 Title");
+    menu_line(42, "4 Author  5 Year      6 Price");
+    menu_border(42);
+    int field_choice = read_int("Choose field: ");
+    menu_border(42);
+    menu_line(42, "SORTING ALGORITHM");
+    menu_border(42);
+    menu_line(42, "1 Insertion");
+    menu_line(42, "2 Merge (recursive)");
+    menu_line(42, "3 Merge (iterative)");
+    menu_line(42, "4 Heap");
+    menu_line(42, "5 Quick");
+    menu_border(42);
+    int algorithm_choice = read_int("Choose algorithm: ");
     static const BookField fields[] = {
         BOOK_FIELD_ID, BOOK_FIELD_ISBN, BOOK_FIELD_TITLE,
         BOOK_FIELD_AUTHOR, BOOK_FIELD_YEAR, BOOK_FIELD_PRICE
@@ -335,7 +472,11 @@ static void linear_search_demo(Catalog *catalog)
     key.integer_value = id;
     found = catalog_linear_search(catalog, BOOK_FIELD_ID, key, &ctx);
     show_search_result("LINEAR SEARCH", found);
-    printf("Comparisons: %llu\n", ctx.comparisons);
+    char comparison[32];
+    snprintf(comparison, sizeof(comparison), "%llu", ctx.comparisons);
+    metric_border();
+    metric_row("Comparisons", comparison);
+    metric_border();
 }
 
 static void binary_search_demo(Catalog *catalog)
@@ -437,12 +578,16 @@ static void dcg_demo(void)
     int count = 3, seed = 0, budget = 50;
     int choice, page;
 
-    puts("\nACQUISITION DATASETS (candidate books)");
-    puts("1 Built-in 3-book counterexample");
-    puts("2 Load benchmark random books");
-    puts("3 Load benchmark correlated books (demand = price + 10)");
-    puts("4 View the complete acquisition CSV");
-    puts("0 Back");
+    puts("");
+    menu_border(58);
+    menu_line(58, "ACQUISITION DATASETS (candidate books)");
+    menu_border(58);
+    menu_line(58, "1 Built-in 3-book counterexample");
+    menu_line(58, "2 Load benchmark random books");
+    menu_line(58, "3 Load benchmark correlated books (demand = price + 10)");
+    menu_line(58, "4 View the complete acquisition CSV");
+    menu_line(58, "0 Back");
+    menu_border(58);
     choice = read_int("Choose a case: ");
     if (choice == 0 || choice == INT_MIN) return;
     if (choice == 4) {
@@ -501,8 +646,13 @@ static void dcg_demo(void)
     printf("| %-19s | %12d | %13zu |\n", "Greedy", greedy.value, greedy.selected_count);
     printf("| %-19s | %12d | %13zu |\n", "Divide-and-conquer", dc.value, dc.selected_count);
     puts("+---------------------+--------------+---------------+");
-    printf("Demand difference: %d | Optimality gap: %.4f%%\n",
-           dc.value - greedy.value, gap);
+    char difference[32], gap_text[32];
+    snprintf(difference, sizeof(difference), "%d", dc.value - greedy.value);
+    snprintf(gap_text, sizeof(gap_text), "%.4f%%", gap);
+    metric_border();
+    metric_row("Demand difference", difference);
+    metric_row("Optimality gap", gap_text);
+    metric_border();
     puts("Benchmark summaries average five trials per size and case.");
 }
 
@@ -641,29 +791,42 @@ static void strategy_demo(Catalog *catalog)
                                      (size_t)queries, &benchmark, true,
                                      &needs_sort);
 
-    printf("\nMeasured on %zu books:\n", n);
-    printf("  one sort by ID        : %.3f microseconds\n", sort_cost * 1e6);
-    printf("  one linear search     : %.4f microseconds\n", linear_cost * 1e6);
-    printf("  one binary search     : %.4f microseconds\n", binary_cost * 1e6);
+    char value[64];
+    printf("\nSEARCH COSTS | %zu books\n", n);
+    metric_border();
+    metric_row("Metric", "CPU time (microseconds)");
+    metric_border();
+    snprintf(value, sizeof(value), "%.3f", sort_cost * 1e6);
+    metric_row("One sort by ID", value);
+    snprintf(value, sizeof(value), "%.4f", linear_cost * 1e6);
+    metric_row("One linear search", value);
+    snprintf(value, sizeof(value), "%.4f", binary_cost * 1e6);
+    metric_row("One binary search", value);
+    metric_border();
     if (linear_cost > binary_cost) {
-        printf("  break-even            : about %.0f searches\n",
-               sort_cost / (linear_cost - binary_cost));
+        snprintf(value, sizeof(value), "About %.0f searches", sort_cost / (linear_cost - binary_cost));
+        metric_row("Break-even", value);
     } else {
-        puts("  break-even            : none (binary was not faster here)");
+        metric_row("Break-even", "None (binary not faster)");
     }
-    printf("\nFor %d searches:\n", queries);
-    printf("  linear only           : %.3f microseconds total\n",
-           linear_cost * queries * 1e6);
+    metric_border();
+    printf("\nESTIMATED COSTS | %d searches\n", queries);
+    metric_border();
+    metric_row("Strategy", "CPU time (microseconds)");
+    metric_border();
+    snprintf(value, sizeof(value), "%.3f", linear_cost * queries * 1e6);
+    metric_row("Linear only", value);
     if (catalog_sorted_field(catalog) == BOOK_FIELD_ID) {
-        printf("  binary (already sorted): %.3f microseconds total\n",
-               binary_cost * queries * 1e6);
+        snprintf(value, sizeof(value), "%.3f", binary_cost * queries * 1e6);
+        metric_row("Binary (already sorted)", value);
     } else {
-        printf("  sort + binary         : %.3f microseconds total\n",
-               (sort_cost + binary_cost * queries) * 1e6);
+        snprintf(value, sizeof(value), "%.3f", (sort_cost + binary_cost * queries) * 1e6);
+        metric_row("Sort + binary", value);
     }
-    printf("Recommended: %s; needs_sort=%s\n",
-           strategy == SEARCH_LINEAR ? "linear search" : "binary search",
-           needs_sort ? "yes (sort by ID first, option 7)" : "no");
+    metric_border();
+    metric_row("Recommended", strategy == SEARCH_LINEAR ? "Linear search" : "Binary search");
+    metric_row("Needs sort", needs_sort ? "Yes (option 7, ID)" : "No");
+    metric_border();
 }
 
 int main(void)
