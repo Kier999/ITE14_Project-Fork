@@ -206,11 +206,21 @@ static void run_case(size_t length,
 
     ctx.comparisons = 999;
     ctx.swaps_or_moves = 999;
+    ctx.swaps = 999;
     ctx.elapsed_seconds = 99.0;
 
     assert(sort_books(array, length, field, algorithm, &ctx));
     assert(ctx.comparisons != 999);
     assert(ctx.elapsed_seconds >= 0.0);
+    assert(ctx.swaps != 999);
+    assert(ctx.swaps <= ctx.swaps_or_moves / 3);
+    if (algorithm == SORT_INSERTION || algorithm == SORT_MERGE_RECURSIVE ||
+        algorithm == SORT_MERGE_ITERATIVE || length < 2) {
+        assert(ctx.swaps == 0);
+    }
+    if (algorithm == SORT_HEAP) {
+        assert(ctx.swaps_or_moves == 3 * ctx.swaps);
+    }
 
     verify_sorted(array, length, field);
     if (pattern == 4 && field == BOOK_FIELD_ID) {

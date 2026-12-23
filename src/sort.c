@@ -71,6 +71,7 @@ static void swap_books(Book *left, Book *right, CmpCtx *ctx)
     *left = *right;
     *right = temporary;
     if (ctx != NULL) {
+        ++ctx->swaps;
         ctx->swaps_or_moves += 3;
     }
 }
@@ -390,6 +391,7 @@ bool sort_books(Book *array,
         if (ctx != NULL) {
             ctx->comparisons = 0;
             ctx->swaps_or_moves = 0;
+            ctx->swaps = 0;
             ctx->elapsed_seconds = 0.0;
         }
         return false;
@@ -399,6 +401,7 @@ bool sort_books(Book *array,
         if (ctx != NULL) {
             ctx->comparisons = 0;
             ctx->swaps_or_moves = 0;
+            ctx->swaps = 0;
             ctx->elapsed_seconds = 0.0;
         }
         return false;
@@ -407,6 +410,7 @@ bool sort_books(Book *array,
     if (ctx != NULL) {
         ctx->comparisons = 0;
         ctx->swaps_or_moves = 0;
+        ctx->swaps = 0;
         ctx->elapsed_seconds = 0.0;
     }
 

@@ -69,12 +69,13 @@ From the project root, run `make run`.
 - Option **3** saves your current catalog to a CSV path you type (for example, `books_1000.csv`).
 - Option **4** lists every book and shows the total count.
 - Option **13** executes the same benchmark harness as `make bench`, prints the measurement tables, and exports both the results and the exact inputs. It does not replace the catalog you are currently working with.
+- Option **14** opens a menu of all 19 generated CSV files. Choices 1–13 load the original book datasets into the catalog and preview the first 10 books. Choices 14–19 view the hash/acquisition input records and the four benchmark measurement CSVs, 20 rows per page, without replacing the catalog.
 
 ## Benchmark outputs
 
 Run `make bench` from the project root, or select option 13 in the menu. The program creates `results/` automatically and writes these measurements:
 
-- `sorting_bench.csv`
+- `sorting_bench.csv` (time, comparisons, record moves and actual swaps)
 - `hash_bench.csv`
 - `search_break_even.csv`
 - `dcg_bench.csv`
@@ -88,9 +89,11 @@ The same run also writes the following **input datasets**, separately from the m
 | `dataset_hash_operations.csv` | Exact measured key operations in order, grouped by target load, with expected outcomes |
 | `dataset_acquisition_items.csv` | Individual item prices, demands, seed, and budget for every random/correlated experiment and the hand-made counterexample |
 
-The book datasets can be opened in Excel/VS Code or loaded through menu option 2. For example, enter `results/dataset_sort_random_5000.csv` and then select option 4 to see the 5,000 books. The hash and acquisition inputs have different CSV formats because they represent operations and item requests rather than books.
+The book datasets can be opened in Excel/VS Code, loaded through menu option 14 by number, or loaded through option 2 by supplying their paths. For example, after running the benchmarks, select option 14, then choice 12 (random - 5000 books). The exact original input order is imported, and the first 10 records are displayed. Menu option 4 lists all 5,000 books; options 7–10 allow you to sort and search them. Loading replaces the current catalog, so save it first if needed. Loading does not certify a sorted state; use option 7 before binary search.
 
-Sorting measurements cover 100, 500, 1,000, and 5,000 records across sorted, reversed, and random inputs (three runs per case). The patterns use the same unique book IDs and ISBNs, with a deterministic shuffle for random order. Dataset export is outside the measured sorting time. Old measurements from before the shuffle change should be regenerated. Search uses ID `(i * 7919u) % 5000 + 1` for query number i (zero-based), 20,000 linear queries and 1,000,000 binary queries on the ID-sorted version of the same dataset. The search CSV reports predicted aggregate costs using measured per-operation costs, not independently timed query batches.
+The hash and acquisition inputs and benchmark measurements have different CSV formats because they are not regular catalog records. With option 14, select entries 14–19 to explore them without changing your book catalog. Entry 15 opens the acquisition case loader; the other entries open the original CSV viewer. Enter 1 for the next CSV page or 0 to return to the main menu. If a file has not been created, run option 13 or `make bench` first.
+
+Sorting measurements cover 100, 500, 1,000, and 5,000 records across sorted, reversed, and random inputs (three runs per case). The patterns use the same unique book IDs and ISBNs, with a deterministic shuffle for random order. Dataset export is outside the measured sorting time. A swap exchanges two book records and counts as three record moves (temporary copy, first assignment, second assignment). The separate `swaps` column counts exchanges only; insertion and both merge variants use shifts/copies instead of pairwise exchanges, so they may have zero swaps even when their move counts are high. Menu option 7 reports both counts for a sort. Old measurements from before the shuffle change should be regenerated. Search uses ID `(i * 7919u) % 5000 + 1` for query number i (zero-based), 20,000 linear queries and 1,000,000 binary queries on the ID-sorted version of the same dataset. The search CSV reports predicted aggregate costs using measured per-operation costs, not independently timed query batches.
 
 Hash comparisons use average probes per operation at target loads 0.25, 0.50, 0.75, and 0.90; the fixed capacity is 1009. The hash benchmark checks each lookup, deletion, and the surviving probe chains.
 
@@ -103,7 +106,8 @@ All CPU timings are measured with `clock()` and are reported as newly measured v
 3. Try binary search (9) before sorting; it should refuse. Sort by ID (7), then search ID 2 (8 and 9).
 4. Look up ISBN `9780000000028` (10), add a new book (5), look it up, remove it (6), then confirm it is absent.
 5. Run the acquisition counterexample (11), then search recommendation (12).
-6. Select option 13 and open the generated CSV inputs and measurements in results/
+6. Select option 13 to generate the CSV inputs and measurements in `results/`.
+7. Select option 14, then 12 to load the 5,000-book random sorting input. Select 14 again and choose 16 to inspect the saved sorting benchmark measurements.
 
 ## Team roles
 
@@ -114,3 +118,20 @@ All CPU timings are measured with `clock()` and are reported as newly measured v
 | B: Sort & Measure Engineer | Nina Tayo, Carl Joshua | Insertion, merge, heap, and quick sort; performance measurement and reporting | `src/sort.c`, `src/bench.c`, `tests/test_sort.c` |
 | C: Hash & Integration Lead | Kurt Cambonga, Kier Villacura | Hash table and collision handling, integration of all modules, CO/PO/HW mapping | `src/hash.c`, `src/engine.c`, `src/main.c`, `tests/test_hash.c`, `tests/test_engine.c`, `tests/test_integration.c` |
 | D: Divide-and-Conquer & Greedy Analyst | Joe Vincent Miranda | Formulating, implementing, and comparing the divide-and-conquer and greedy solutions | `src/dcg.c`, `tests/test_dcg.c` |
+
+### Explore the DCG benchmark inputs and book demand
+
+Run option **13** (or `make bench`) first to export the exact acquisition
+inputs. Then use option **11** (also available from option **14**, entry 15)
+to choose the random or correlated dataset, 10/100/1000 candidate books,
+and trial 1–5. The loader reads the original price, demand, and budget
+from `results/dataset_acquisition_items.csv`, shows 20 rows per page,
+and reruns both acquisition algorithms on that one exact dataset.
+The built-in 3-book counterexample is available without generating files.
+Choose 4 in the acquisition menu to browse the complete original CSV.
+
+Demand is a simulated score for expected interest in a candidate book;
+it is not the catalog's inventory (copies available). The separate
+acquisition dataset preserves the catalog's CSV format and sorting
+benchmark record size. The reported benchmark summary averages five
+trials per size and case; the loaded trial is an individual result.

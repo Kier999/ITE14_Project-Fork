@@ -146,24 +146,25 @@ static bool benchmark_sorting(void)
     size_t si, ai, pi;
 
     static const char *border =
-        "+----------+-----------------+--------+--------------+--------------+--------------+";
+        "+----------+-----------------+--------+--------------+--------------+--------------+--------------+";
     puts("\nSORTING BENCHMARK | Averages of 3 runs");
     if (csv == NULL) {
         return false;
     }
-    fprintf(csv, "pattern,algorithm,size,cpu_seconds,comparisons,moves\n");
+    fprintf(csv, "pattern,algorithm,size,cpu_seconds,comparisons,moves,swaps\n");
 
     for (pi = 1; pi <= 3; ++pi) {
         printf("\nInput pattern: %s\n", pattern_name((int)pi));
         puts(border);
-        printf("| %-8s | %-15s | %6s | %12s | %12s | %12s |\n",
-               "Pattern", "Algorithm", "Books", "CPU (sec)", "Comparisons", "Moves");
+        printf("| %-8s | %-15s | %6s | %12s | %12s | %12s | %12s |\n",
+               "Pattern", "Algorithm", "Books", "CPU (sec)", "Comparisons", "Moves", "Swaps");
         puts(border);
         for (ai = 0; ai < sizeof(algorithms) / sizeof(algorithms[0]); ++ai) {
             for (si = 0; si < SORT_SIZES_COUNT; ++si) {
                 double seconds = 0.0;
                 unsigned long long comparisons = 0;
                 unsigned long long moves = 0;
+                unsigned long long swaps = 0;
                 size_t repeat;
 
                 for (repeat = 0; repeat < SORT_REPEATS; ++repeat) {
@@ -191,22 +192,26 @@ static bool benchmark_sorting(void)
                     seconds += ctx.elapsed_seconds;
                     comparisons += ctx.comparisons;
                     moves += ctx.swaps_or_moves;
+                    swaps += ctx.swaps;
                     free(array);
                 }
 
                 seconds /= (double)SORT_REPEATS;
                 comparisons /= SORT_REPEATS;
                 moves /= SORT_REPEATS;
-                printf("| %-8s | %-15s | %6zu | %12.9f | %12llu | %12llu |\n",
+                swaps /= SORT_REPEATS;
+                printf("| %-8s | %-15s | %6zu | %12.9f | %12llu | %12llu | %12llu |\n",
                        pattern_name((int)pi), algorithm_name(algorithms[ai]),
                        sort_sizes[si], seconds,
                        (unsigned long long)comparisons,
-                       (unsigned long long)moves);
-                fprintf(csv, "%s,%s,%zu,%.9f,%llu,%llu\n",
+                       (unsigned long long)moves,
+                       (unsigned long long)swaps);
+                fprintf(csv, "%s,%s,%zu,%.9f,%llu,%llu,%llu\n",
                         pattern_name((int)pi), algorithm_name(algorithms[ai]),
                         sort_sizes[si], seconds,
                         (unsigned long long)comparisons,
-                        (unsigned long long)moves);
+                        (unsigned long long)moves,
+                        (unsigned long long)swaps);
             }
             puts(border);
         }

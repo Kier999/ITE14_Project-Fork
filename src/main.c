@@ -28,6 +28,7 @@ static void print_menu(void)
         "11 Divide-and-conquer vs greedy",
         "12 Runtime search recommendation",
         "13 Run benchmarks and export datasets",
+        "14 Open benchmark datasets/results",
         "0  Exit"
     };
     size_t i;
@@ -145,6 +146,125 @@ static int read_int(const char *prompt)
     return (int)value;
 }
 
+/* Generated benchmark CSVs that are not book catalogs have their own
+   headers. Show the original records instead of importing them as books. */
+static void view_benchmark_csv(const char *path)
+{
+    enum { PAGE_SIZE = 20 };
+    FILE *file = fopen(path, "r");
+    char header[1024], line[1024];
+    size_t shown = 0;
+    bool more;
+
+    if (file == NULL) {
+        printf("Could not open %s. Run option 13 (or make bench) first.\n", path);
+        return;
+    }
+    if (fgets(header, sizeof(header), file) == NULL) {
+        puts("CSV is empty or unreadable.");
+        fclose(file);
+        return;
+    }
+    printf("\nCSV VIEWER | %s\n", path);
+    more = fgets(line, sizeof(line), file) != NULL;
+    if (!more) {
+        puts("No data rows in this CSV.");
+    }
+    while (more) {
+        size_t count = 0;
+        printf("\n%s", header);
+        if (strchr(header, '\n') == NULL) putchar('\n');
+        while (more && count < PAGE_SIZE) {
+            printf("%s", line);
+            if (strchr(line, '\n') == NULL) putchar('\n');
+            ++shown;
+            ++count;
+            more = fgets(line, sizeof(line), file) != NULL;
+        }
+        printf("Rows shown so far: %zu%s\n", shown, more ? "" : " (end of file)");
+        if (more && read_int("1 Next page, 0 Back to main menu: ") != 1) break;
+    }
+    if (ferror(file)) puts("A read error occurred while viewing the CSV.");
+    fclose(file);
+}
+
+/* Make all 19 files from benchmark_run_all available without typing paths.
+   Only book-formatted datasets can replace the current catalog. */
+static void dcg_demo(void);
+
+static void benchmark_dataset_menu(Catalog *catalog)
+{
+    static const struct {
+        const char *name;
+        const char *filename;
+        bool books;
+    } entries[] = {
+        {"Sorted - 100 books", "dataset_sort_sorted_100.csv", true},
+        {"Sorted - 500 books", "dataset_sort_sorted_500.csv", true},
+        {"Sorted - 1000 books", "dataset_sort_sorted_1000.csv", true},
+        {"Sorted - 5000 books", "dataset_sort_sorted_5000.csv", true},
+        {"Reverse - 100 books", "dataset_sort_reverse_100.csv", true},
+        {"Reverse - 500 books", "dataset_sort_reverse_500.csv", true},
+        {"Reverse - 1000 books", "dataset_sort_reverse_1000.csv", true},
+        {"Reverse - 5000 books", "dataset_sort_reverse_5000.csv", true},
+        {"Random - 100 books", "dataset_sort_random_100.csv", true},
+        {"Random - 500 books", "dataset_sort_random_500.csv", true},
+        {"Random - 1000 books", "dataset_sort_random_1000.csv", true},
+        {"Random - 5000 books", "dataset_sort_random_5000.csv", true},
+        {"Search benchmark - 5000 books", "dataset_search_5000.csv", true},
+        {"Hash operations dataset", "dataset_hash_operations.csv", false},
+        {"Acquisition books: price, demand, run case", "dataset_acquisition_items.csv", false},
+        {"Sorting benchmark results", "sorting_bench.csv", false},
+        {"Hashing benchmark results", "hash_bench.csv", false},
+        {"Search break-even results", "search_break_even.csv", false},
+        {"Divide-and-conquer vs greedy results", "dcg_bench.csv", false}
+    };
+    const size_t total = sizeof(entries) / sizeof(entries[0]);
+    int choice;
+    char path[256];
+    size_t i;
+
+    puts("\nBENCHMARK DATASETS AND RESULTS");
+    puts("Book datasets (1-13) LOAD into the catalog. Save your old catalog first if needed.");
+    puts("Other datasets and results (14-19) open in a CSV viewer without changing your catalog.");
+    for (i = 0; i < total; ++i) {
+        if (i == 0) puts("\nSorting datasets:");
+        if (i == 12) puts("\nOther input datasets:");
+        if (i == 15) puts("\nBenchmark measurements:");
+        printf("  %2zu. %s\n", i + 1, entries[i].name);
+    }
+    puts("   0. Back to main menu");
+    choice = read_int("Choose a dataset or result: ");
+    if (choice == 0) return;
+    if (choice < 1 || (size_t)choice > total) {
+        puts("Invalid dataset choice.");
+        return;
+    }
+    i = (size_t)choice - 1;
+    snprintf(path, sizeof(path), "results/%s", entries[i].filename);
+    if (entries[i].books) {
+        if (!catalog_load_csv(catalog, path)) {
+            printf("Could not load %s. Run option 13 first, or check the file.\n", path);
+            puts("Your previous catalog has been preserved.");
+            return;
+        }
+        printf("\nLoaded benchmark dataset: %s\n", path);
+        printf("Total books loaded: %zu (original benchmark input order)\n",
+               catalog_size(catalog));
+        puts("Preview of first 10 books:");
+        catalog_header();
+        for (size_t j = 0; j < 10 && j < catalog_size(catalog); ++j) {
+            print_book_row(catalog_get(catalog, j));
+        }
+        puts("Use option 4 to list all books, 7 to sort, 8-10 to search,");
+        puts("or 3 to save a copy. For binary search, sort by ID first with option 7.");
+    } else if (choice == 15) {
+        dcg_demo();
+    } else {
+        view_benchmark_csv(path);
+    }
+}
+
 static void add_demo_book(Catalog *catalog)
 {
     Book book;
@@ -196,6 +316,7 @@ static void sort_demo(Catalog *catalog)
         printf("| %-20s | %22s |\n", "Metric", "Result");
         puts("+----------------------+------------------------+");
         printf("| %-20s | %22llu |\n", "Comparisons", ctx.comparisons);
+        printf("| %-20s | %22llu |\n", "Swaps", ctx.swaps);
         printf("| %-20s | %22llu |\n", "Moves", ctx.swaps_or_moves);
         printf("| %-20s | %22.9f |\n", "CPU time (seconds)", ctx.elapsed_seconds);
         puts("+----------------------+------------------------+");
@@ -253,22 +374,136 @@ static void isbn_demo(Catalog *catalog)
     }
 }
 
+/* Load one exact acquisition input from the benchmark's combined CSV.
+   Unlike the catalog CSV, these synthetic candidate books contain integer
+   price and expected demand, not inventory availability. */
+static bool load_dcg_case(const char *kind, int count, int seed,
+                          AcquisitionItem *items, int *budget)
+{
+    FILE *file = fopen("results/dataset_acquisition_items.csv", "r");
+    char line[256], row_kind[24], seed_text[16], suffix;
+    int row_count, row_budget, number, price, demand, loaded = 0;
+    bool valid = true;
+    if (file == NULL) return false;
+    if (!fgets(line, sizeof(line), file)) {
+        fclose(file);
+        return false;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    if (strcmp(line, "case,items,seed,budget,item_number,price,demand") != 0) {
+        fclose(file);
+        return false;
+    }
+    while (fgets(line, sizeof(line), file)) {
+        /* The handmade counterexample has a blank seed field. */
+        if (strncmp(line, "counterexample,", 15) == 0) {
+            strcpy(row_kind, "counterexample");
+            strcpy(seed_text, "0");
+            if (sscanf(line, "counterexample,%d,,%d,%d,%d,%d %c",
+                       &row_count, &row_budget, &number, &price, &demand,
+                       &suffix) != 5) {
+                valid = false;
+                break;
+            }
+        } else if (sscanf(line, "%23[^,],%d,%15[^,],%d,%d,%d,%d %c",
+                          row_kind, &row_count, seed_text, &row_budget,
+                          &number, &price, &demand, &suffix) != 7) {
+            valid = false;
+            break;
+        }
+        char expected_seed[16];
+        snprintf(expected_seed, sizeof(expected_seed), "%d", seed);
+        if (strcmp(row_kind, kind) != 0 || row_count != count ||
+            strcmp(seed_text, expected_seed) != 0) continue;
+        if (loaded >= count || number != loaded + 1 ||
+            row_budget < 0 || row_budget > 100000 ||
+            price < 0 || price > 100 || demand < 0 || demand > 120 ||
+            (loaded != 0 && row_budget != *budget)) {
+            valid = false;
+            break;
+        }
+        *budget = row_budget;
+        items[loaded++] = (AcquisitionItem){price, demand};
+    }
+    if (ferror(file)) valid = false;
+    fclose(file);
+    return valid && loaded == count;
+}
+
 static void dcg_demo(void)
 {
-    AcquisitionItem small[] = {
-        {10, 60}, {20, 100}, {30, 120}
-    };
-    AcquisitionResult greedy = greedy_acquisition(small, 3, 50);
-    AcquisitionResult dc = dc_acquisition(small, 3, 50);
+    AcquisitionItem items[1000] = {{10, 60}, {20, 100}, {30, 120}};
+    const char *kind = "counterexample";
+    int count = 3, seed = 0, budget = 50;
+    int choice, page;
 
-    puts("\nACQUISITION COMPARISON | Budget: 50");
-    puts("+---------------------+--------------+");
-    printf("| %-19s | %12s |\n", "Method", "Demand");
-    puts("+---------------------+--------------+");
-    printf("| %-19s | %12d |\n", "Greedy", greedy.value);
-    printf("| %-19s | %12d |\n", "Divide-and-conquer", dc.value);
-    printf("| %-19s | %12d |\n", "Difference", dc.value - greedy.value);
-    puts("+---------------------+--------------+");
+    puts("\nACQUISITION DATASETS (candidate books)");
+    puts("1 Built-in 3-book counterexample");
+    puts("2 Load benchmark random books");
+    puts("3 Load benchmark correlated books (demand = price + 10)");
+    puts("4 View the complete acquisition CSV");
+    puts("0 Back");
+    choice = read_int("Choose a case: ");
+    if (choice == 0 || choice == INT_MIN) return;
+    if (choice == 4) {
+        view_benchmark_csv("results/dataset_acquisition_items.csv");
+        return;
+    }
+    if (choice == 2 || choice == 3) {
+        kind = choice == 2 ? "random" : "correlated";
+        count = read_int("Number of candidate books (10, 100, 1000): ");
+        if (count != 10 && count != 100 && count != 1000) {
+            puts("Choose 10, 100, or 1000.");
+            return;
+        }
+        seed = read_int("Benchmark trial (1-5): ");
+        if (seed < 1 || seed > 5) {
+            puts("Choose a trial from 1 to 5.");
+            return;
+        }
+        seed *= 7919;
+        if (!load_dcg_case(kind, count, seed, items, &budget)) {
+            puts("Could not load the exact benchmark case. Run option 13 first.");
+            return;
+        }
+    } else if (choice != 1) {
+        puts("Invalid choice.");
+        return;
+    }
+
+    printf("\nACQUISITION DATASET | Case: %s | Books: %d | Seed: %d | Budget: %d\n",
+           kind, count, seed, budget);
+    puts("Demand is a simulated score for expected interest, not copies available.");
+    puts("Each candidate book can be purchased at most once.");
+    for (int start = 0; start < count; start += 20) {
+        int end = start + 20 < count ? start + 20 : count;
+        puts("+----------+------------+------------+");
+        printf("| %-8s | %10s | %10s |\n", "Book", "Price", "Demand");
+        puts("+----------+------------+------------+");
+        for (int i = start; i < end; ++i) {
+            printf("| %8d | %10d | %10d |\n", i + 1, items[i].price, items[i].demand);
+        }
+        puts("+----------+------------+------------+");
+        printf("Showing books %d-%d of %d.\n", start + 1, end, count);
+        if (end < count) {
+            page = read_int("1 Next 20 books, 0 Run acquisition comparison: ");
+            if (page != 1) break;
+        }
+    }
+
+    AcquisitionResult greedy = greedy_acquisition(items, (size_t)count, budget);
+    AcquisitionResult dc = dc_acquisition(items, (size_t)count, budget);
+    double gap = dc.value > 0 ? 100.0 * (dc.value - greedy.value) / dc.value : 0.0;
+    puts("\nACQUISITION COMPARISON (one benchmark trial)");
+    puts("+---------------------+--------------+---------------+");
+    printf("| %-19s | %12s | %13s |\n", "Method", "Total demand", "Books chosen");
+    puts("+---------------------+--------------+---------------+");
+    printf("| %-19s | %12d | %13zu |\n", "Greedy", greedy.value, greedy.selected_count);
+    printf("| %-19s | %12d | %13zu |\n", "Divide-and-conquer", dc.value, dc.selected_count);
+    puts("+---------------------+--------------+---------------+");
+    printf("Demand difference: %d | Optimality gap: %.4f%%\n",
+           dc.value - greedy.value, gap);
+    puts("Benchmark summaries average five trials per size and case.");
 }
 
 /*
@@ -532,6 +767,9 @@ int main(void)
                 break;
             case 13:
                 if (!benchmark_run_all()) puts("Benchmark failed; check messages above.");
+                break;
+            case 14:
+                benchmark_dataset_menu(catalog);
                 break;
             default:
                 puts("Invalid choice.");

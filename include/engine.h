@@ -70,7 +70,8 @@ typedef struct {
  */
 typedef struct {
     unsigned long long comparisons;
-    unsigned long long swaps_or_moves;
+    unsigned long long swaps_or_moves; /* total record assignments (moves) */
+    unsigned long long swaps;          /* exchanges of two array records */
     double elapsed_seconds;
 } CmpCtx;
 
@@ -146,7 +147,7 @@ BookField catalog_sorted_field(const Catalog *catalog);
 /*
  * Linear search returns the first match, or NULL for invalid input/no match.
  * ctx may be NULL. ctx->comparisons is reset to zero before counting.
- * swaps_or_moves and elapsed_seconds are not changed.
+ * swaps_or_moves, swaps and elapsed_seconds are not changed.
  */
 const Book *catalog_linear_search(const Catalog *catalog,
                                   BookField field,

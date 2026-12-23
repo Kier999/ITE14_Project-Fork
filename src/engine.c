@@ -229,6 +229,7 @@ bool catalog_sort(Catalog *catalog,
         if (ctx != NULL) {
             ctx->comparisons = 0;
             ctx->swaps_or_moves = 0;
+            ctx->swaps = 0;
             ctx->elapsed_seconds = 0.0;
         }
         return false;
