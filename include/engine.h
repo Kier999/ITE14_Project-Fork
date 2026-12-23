@@ -190,6 +190,21 @@ SearchStrategy catalog_decide_search(const Catalog *catalog,
 /* ISBN lookup; returns matching read-only Book or NULL for invalid/no match. ISBN duplicates are rejected. */
 const Book *catalog_find_by_isbn(const Catalog *catalog, const char *isbn);
 
+/* Per-lookup statistics (not cumulative). The hash table itself stays private.
+   Collisions include occupied nonmatching slots and skipped tombstones. */
+typedef struct {
+    unsigned long long probes;
+    unsigned long long collisions;
+    size_t capacity;
+    size_t occupied;
+    size_t tombstones;
+} CatalogHashLookupStats;
+
+const Book *catalog_find_by_isbn_with_stats(const Catalog *catalog,
+                                           const char *isbn,
+                                           CatalogHashLookupStats *stats);
+
+
 #ifdef __cplusplus
 }
 #endif

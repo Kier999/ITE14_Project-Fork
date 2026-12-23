@@ -296,6 +296,29 @@ const Book *catalog_find_by_isbn(const Catalog *catalog, const char *isbn)
     return &catalog->books[position];
 }
 
+/* Read the actual hash counters immediately before and after one lookup.
+   Unlike resetting the counters, this preserves all prior hash statistics. */
+const Book *catalog_find_by_isbn_with_stats(const Catalog *catalog,
+                                           const char *isbn,
+                                           CatalogHashLookupStats *stats)
+{
+    if (stats == NULL) return catalog_find_by_isbn(catalog, isbn);
+    memset(stats, 0, sizeof(*stats));
+    if (catalog == NULL) return NULL;
+
+    const HashTable *table = catalog->isbn_table;
+    stats->capacity = hash_capacity(table);
+    stats->occupied = hash_size(table);
+    stats->tombstones = hash_tombstone_count(table);
+
+    HashStats before = hash_get_stats(table);
+    const Book *found = catalog_find_by_isbn(catalog, isbn);
+    HashStats after = hash_get_stats(table);
+    stats->probes = after.probes - before.probes;
+    stats->collisions = after.collisions - before.collisions;
+    return found;
+}
+
 /* One physical line per CSV record; commas and doubled quotes supported. */
 static bool csv_field(const char *line, char *field, size_t field_size,
                       size_t *position, bool last)

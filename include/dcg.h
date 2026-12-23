@@ -2,6 +2,7 @@
 #define DCG_H
 
 #include <stddef.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,16 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
                                  size_t count,
                                  int budget);
+
+/* Traced versions for interactive output. The caller supplies count bools
+   (one per original item) and a result. False means invalid input/allocation
+   failure. Equal greedy items are resolved by original item number. */
+bool greedy_acquisition_selected(const AcquisitionItem *items, size_t count,
+                                 int budget, bool *chosen,
+                                 AcquisitionResult *result);
+bool dc_acquisition_selected(const AcquisitionItem *items, size_t count,
+                             int budget, bool *chosen,
+                             AcquisitionResult *result);
 
 #ifdef __cplusplus
 }

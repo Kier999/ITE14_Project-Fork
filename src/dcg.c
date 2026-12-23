@@ -95,6 +95,58 @@ AcquisitionResult greedy_acquisition(const AcquisitionItem *items,
     return result;
 }
 
+/* Indexed items retain original book numbers after the ratio sort.
+   This traced variant shares the benchmark's ratio comparator and rule;
+   tied, equivalent items are ordered by their original number. The
+   existing benchmark path keeps its original compact record layout. */
+typedef struct {
+    AcquisitionItem item;
+    size_t index;
+} RankedItem;
+
+static int ranked_compare(const void *left, const void *right)
+{
+    const RankedItem *a = left;
+    const RankedItem *b = right;
+    int order = greedy_compare(&a->item, &b->item);
+    if (order != 0) return order;
+    return (a->index > b->index) - (a->index < b->index);
+}
+
+bool greedy_acquisition_selected(const AcquisitionItem *items, size_t count,
+                                 int budget, bool *chosen,
+                                 AcquisitionResult *result)
+{
+    if (result == NULL) return false;
+    memset(result, 0, sizeof(*result));
+    if (chosen == NULL || !valid_input(items, count, budget) ||
+        count > SIZE_MAX / sizeof(RankedItem) ||
+        count > SIZE_MAX / sizeof(*chosen)) return false;
+    memset(chosen, 0, count * sizeof(*chosen));
+    RankedItem *ranked = malloc(count * sizeof(*ranked));
+    if (ranked == NULL) return false;
+    for (size_t i = 0; i < count; ++i) {
+        ranked[i].item = items[i];
+        ranked[i].index = i;
+    }
+
+    clock_t start = clock();
+    qsort(ranked, count, sizeof(*ranked), ranked_compare);
+    int remaining = budget;
+    for (size_t i = 0; i < count; ++i) {
+        const AcquisitionItem *item = &ranked[i].item;
+        if (item->price <= remaining && item->demand > 0) {
+            remaining -= item->price;
+            result->value += item->demand;
+            ++result->selected_count;
+            chosen[ranked[i].index] = true;
+        }
+    }
+    result->elapsed_seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    free(ranked);
+    return true;
+}
+
 /*
  * 0/1 knapsack DP for one block of m items.
  * dp[b] = best total demand using these items with a budget of at most b.
@@ -153,7 +205,8 @@ static bool dc_solve(const AcquisitionItem *items,
                      size_t count,
                      int budget,
                      int *value,
-                     size_t *selected)
+                     size_t *selected,
+                     bool *chosen)
 {
     int *left_dp;
     int *right_dp;
@@ -170,6 +223,7 @@ static bool dc_solve(const AcquisitionItem *items,
             && items[0].price <= budget) {
             *value += items[0].demand;
             ++*selected;
+            if (chosen != NULL) chosen[0] = true;
         }
         return true;
     }
@@ -193,31 +247,53 @@ static bool dc_solve(const AcquisitionItem *items,
     free(left_dp);
     free(right_dp);
 
-    return dc_solve(items, middle, best_split, value, selected)
+    return dc_solve(items, middle, best_split, value, selected, chosen)
         && dc_solve(items + middle, count - middle,
-                    budget - best_split, value, selected);
+                    budget - best_split, value, selected,
+                    chosen == NULL ? NULL : chosen + middle);
 }
 
-/* Worst-case: O(n(B+1) + n log n), see dc_solve(). Space: O(B + log n). */
+/* Worst-case: O(n(B+1) + n log n), see dc_solve(). Space: O(B + log n).
+   For the interactive version, the caller owns the additional count flags. */
+static bool dc_acquisition_impl(const AcquisitionItem *items, size_t count,
+                                int budget, bool *chosen,
+                                AcquisitionResult *result)
+{
+    if (result == NULL) return false;
+    memset(result, 0, sizeof(*result));
+    if (!valid_input(items, count, budget)) return false;
+    if (chosen != NULL) {
+        if (count > SIZE_MAX / sizeof(*chosen)) return false;
+        memset(chosen, 0, count * sizeof(*chosen));
+    }
+
+    clock_t start = clock();
+    bool ok = dc_solve(items, count, budget, &result->value,
+                       &result->selected_count, chosen);
+    result->elapsed_seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    if (!ok) {
+        result->value = 0;
+        result->selected_count = 0;
+        if (chosen != NULL) memset(chosen, 0, count * sizeof(*chosen));
+    }
+    return ok;
+}
+
 AcquisitionResult dc_acquisition(const AcquisitionItem *items,
-                                 size_t count,
-                                 int budget)
+                                 size_t count, int budget)
 {
     AcquisitionResult result;
-    clock_t start;
-
-    memset(&result, 0, sizeof(result));
-    if (!valid_input(items, count, budget)) {
-        return result;
-    }
-
-    start = clock();
-    if (!dc_solve(items, count, budget, &result.value,
-                  &result.selected_count)) {
-        result.value = 0;
-        result.selected_count = 0;
-    }
-    result.elapsed_seconds = (double)(clock() - start)
-                           / (double)CLOCKS_PER_SEC;
+    (void)dc_acquisition_impl(items, count, budget, NULL, &result);
     return result;
+}
+
+bool dc_acquisition_selected(const AcquisitionItem *items, size_t count,
+                             int budget, bool *chosen,
+                             AcquisitionResult *result)
+{
+    if (chosen == NULL) {
+        if (result != NULL) memset(result, 0, sizeof(*result));
+        return false;
+    }
+    return dc_acquisition_impl(items, count, budget, chosen, result);
 }

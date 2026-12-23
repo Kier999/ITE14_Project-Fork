@@ -49,6 +49,31 @@ int main(void)
     assert(catalog_find_by_isbn(catalog, "ISBN-B") == catalog_get(catalog, 1));
     assert(catalog_find_by_isbn(catalog, "ISBN-MISSING") == NULL);
 
+    /* At the fresh prime capacity 17, K8 and K10 have the same FNV index (8).
+       Verify each lookup counts only its own probes/collisions, not earlier
+       insertions or searches. A tombstone continues the probe chain. */
+    {
+        Catalog *colliding = catalog_create();
+        CatalogHashLookupStats stats;
+        Book first = make_book(98, "K8", "First", 2020, 10.0);
+        Book second = make_book(100, "K10", "Second", 2020, 20.0);
+        assert(colliding != NULL);
+        assert(catalog_add(colliding, &first));
+        assert(catalog_add(colliding, &second));
+        assert(catalog_find_by_isbn_with_stats(colliding, "K10", &stats) != NULL);
+        assert(stats.capacity == 17 && stats.occupied == 2);
+        assert(stats.probes == 2 && stats.collisions == 1);
+        assert(catalog_find_by_isbn_with_stats(colliding, "K8", &stats) != NULL);
+        assert(stats.probes == 1 && stats.collisions == 0);
+        assert(catalog_remove_by_id(colliding, 98));
+        assert(catalog_find_by_isbn_with_stats(colliding, "K10", &stats) != NULL);
+        assert(stats.probes == 2 && stats.collisions == 1 && stats.tombstones == 1);
+        assert(catalog_find_by_isbn_with_stats(colliding, "K8", &stats) == NULL);
+        assert(stats.probes == 3 && stats.collisions == 2);
+        catalog_destroy(colliding);
+    }
+
+
     assert(catalog_sort(catalog, BOOK_FIELD_TITLE, SORT_QUICK, &ctx));
     assert(catalog_sorted_field(catalog) == BOOK_FIELD_TITLE);
     assert(strcmp(catalog_get(catalog, 0)->title, "Alpha") == 0);

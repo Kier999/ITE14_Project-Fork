@@ -31,6 +31,23 @@ static int brute_force(const AcquisitionItem *items, size_t count, int budget)
     return best;
 }
 
+static void verify_selected(const AcquisitionItem *items, size_t count,
+                            int budget, const bool *chosen, AcquisitionResult result)
+{
+    int cost = 0, value = 0;
+    size_t selected = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (chosen[i]) {
+            cost += items[i].price;
+            value += items[i].demand;
+            ++selected;
+        }
+    }
+    assert(cost <= budget);
+    assert(value == result.value);
+    assert(selected == result.selected_count);
+}
+
 int main(void)
 {
     AcquisitionItem standard[] = {
@@ -53,6 +70,23 @@ int main(void)
     assert(dc.value == 220);
     assert(greedy.value == 160);
     assert(greedy.value < dc.value);
+    {
+        bool g[3], d[3];
+        AcquisitionResult traced_g, traced_d;
+        assert(greedy_acquisition_selected(counterexample, 3, 50, g, &traced_g));
+        assert(dc_acquisition_selected(counterexample, 3, 50, d, &traced_d));
+        assert(g[0] && g[1] && !g[2]);
+        assert(!d[0] && d[1] && d[2]);
+        assert(traced_g.value == 160 && traced_d.value == 220);
+        assert(greedy_acquisition_selected(counterexample, 3, 40, g, &traced_g));
+        assert(dc_acquisition_selected(counterexample, 3, 40, d, &traced_d));
+        assert(g[0] && g[1] && !g[2]);
+        assert(d[0] && !d[1] && d[2]);
+        assert(traced_d.value == 180);
+        assert(!greedy_acquisition_selected(counterexample, 3, -1, g, &traced_g));
+        assert(!dc_acquisition_selected(counterexample, 3, -1, d, &traced_d));
+    }
+
 
     assert(dc_acquisition(NULL, 0, 50).value == 0);
     assert(greedy_acquisition(NULL, 0, 50).value == 0);
@@ -63,6 +97,15 @@ int main(void)
         AcquisitionItem free_items[] = {{0, 5}, {0, 7}, {1, 9}};
         assert(greedy_acquisition(free_items, 3, 0).value == 12);
         assert(dc_acquisition(free_items, 3, 0).value == 12);
+        bool g[3], d[3];
+        AcquisitionResult traced_g, traced_d;
+        assert(greedy_acquisition_selected(free_items, 3, 0, g, &traced_g));
+        assert(dc_acquisition_selected(free_items, 3, 0, d, &traced_d));
+        assert(g[0] && g[1] && !g[2]);
+        assert(d[0] && d[1] && !d[2]);
+        verify_selected(free_items, 3, 0, g, traced_g);
+        verify_selected(free_items, 3, 0, d, traced_d);
+
     }
 
     /* 300 random small cases: D&C must equal brute force, greedy never beats it. */
@@ -91,6 +134,16 @@ int main(void)
             assert(greedy.value <= dc.value);
             assert(dc.selected_count <= count);
             assert((dc.value == 0) == (dc.selected_count == 0));
+            bool g[12], d[12];
+            AcquisitionResult traced_g, traced_d;
+            assert(greedy_acquisition_selected(items, count, budget, g, &traced_g));
+            assert(dc_acquisition_selected(items, count, budget, d, &traced_d));
+            assert(traced_g.value == greedy.value);
+            assert(traced_g.selected_count == greedy.selected_count);
+            assert(traced_d.value == dc.value);
+            assert(traced_d.selected_count == dc.selected_count);
+            verify_selected(items, count, budget, g, traced_g);
+            verify_selected(items, count, budget, d, traced_d);
         }
     }
 

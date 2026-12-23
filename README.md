@@ -187,3 +187,36 @@ as zero when optimal demand is zero. Mean gap is the sum of the five
 trial gaps divided by five, **not** a gap calculated from the mean
 demand values. The timed algorithm implementations and CSV schemas
 are unchanged.
+
+### Selected books, custom acquisition budget, and hash lookup statistics
+
+Option **11**, entries **1–3**, now shows the selected book numbers for both
+algorithms, with a 0/1 decision, price and demand. The numbers refer to the
+original candidate rows in the acquisition dataset, not the regular catalog.
+The comparison also reports total cost, chosen count, and remaining budget.
+Books skipped by both algorithms are omitted; the selected rows are paginated
+20 at a time. The program verifies each selection's summed cost, demand, and
+selected count before displaying it. Equal greedy candidate records may be
+interchanged without changing the objective; the interactive version uses
+the original item number as a deterministic tie-breaker. D&C traces the
+original recursion's chosen items directly.
+
+Select **11 → 6** to load the built-in example, random or correlated
+benchmark items and supply a budget from zero to the sum of all their prices.
+Custom experiments are separated from the saved benchmark averages and do
+not modify the CSVs or the regular catalog. Entry 5 remains the smaller
+step-by-step DP teaching demonstration.
+
+Option **10** displays the number of probes and collisions for **that one
+ISBN lookup**, plus the hash table's live occupancy, capacity, tombstones,
+and load factor (occupied slots / capacity). A probe is a slot inspected,
+including a matching or empty slot; this project's collision counter counts
+nonmatching occupied slots and skipped tombstones. The counters are obtained
+as the difference between the hash table's real cumulative counters before
+and after the lookup, without resetting them. The normal table resizes
+before the live occupancy would exceed 0.75.
+
+The existing benchmark inputs and non-timing measurements are preserved.
+The new trace functions do not replace the compact greedy benchmark path;
+D&C's optional selection flags are used only for interactive output.
+CPU timings may vary when rerunning the benchmarks.

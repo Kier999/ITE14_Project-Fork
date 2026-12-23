@@ -510,8 +510,33 @@ static void isbn_demo(Catalog *catalog)
     char isbn[20];
     printf("ISBN: ");
     if (scanf("%19s", isbn) == 1) {
-        const Book *found = catalog_find_by_isbn(catalog, isbn);
+        CatalogHashLookupStats stats;
+        const Book *found = catalog_find_by_isbn_with_stats(catalog, isbn, &stats);
         show_search_result("ISBN HASH LOOKUP", found);
+
+        char value[64];
+        puts("\nHASH LOOKUP STATISTICS | This search only");
+        metric_border();
+        metric_row("Metric", "Result");
+        metric_border();
+        snprintf(value, sizeof(value), "%llu", stats.probes);
+        metric_row("Probes", value);
+        snprintf(value, sizeof(value), "%llu", stats.collisions);
+        metric_row("Collisions", value);
+        snprintf(value, sizeof(value), "%zu", stats.capacity);
+        metric_row("Table capacity", value);
+        snprintf(value, sizeof(value), "%zu", stats.occupied);
+        metric_row("Occupied slots", value);
+        snprintf(value, sizeof(value), "%zu", stats.tombstones);
+        metric_row("Tombstones", value);
+        snprintf(value, sizeof(value), "%.4f",
+                 stats.capacity ? (double)stats.occupied / stats.capacity : 0.0);
+        metric_row("Load factor (occupied/cap)", value);
+        metric_border();
+        puts("Probe = one inspected slot (including the matching or empty slot).");
+        puts("Collision = a mismatching occupied slot or tombstone passed.");
+        puts("Linear probing checks the next slot, wrapping around the table.");
+        puts("The normal catalog resizes before live occupancy exceeds 0.75.");
     }
 }
 
@@ -806,12 +831,71 @@ static void knapsack_demo(void)
     puts("uses the existing memory-efficient divide-and-conquer solver.");
 }
 
+/* Summarize selections in the original CSV order. Using the original
+   item numbers avoids confusing identical prices/demands after sorting. */
+static bool acquisition_selection_cost(const AcquisitionItem *items, size_t count,
+                                       const bool *selected, int budget,
+                                       AcquisitionResult result, int *cost)
+{
+    int total_cost = 0, total_demand = 0;
+    size_t selected_count = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!selected[i]) continue;
+        if (items[i].price > budget - total_cost ||
+            items[i].demand > INT_MAX - total_demand) return false;
+        total_cost += items[i].price;
+        total_demand += items[i].demand;
+        ++selected_count;
+    }
+    *cost = total_cost;
+    return total_demand == result.value && selected_count == result.selected_count;
+}
+
+static void show_dcg_selections(const AcquisitionItem *items, size_t count,
+                                const bool *greedy_chosen, const bool *dc_chosen)
+{
+    size_t total = 0, shown = 0, index = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (greedy_chosen[i] || dc_chosen[i]) ++total;
+
+    puts("\nSELECTED BOOKS | 1 = chosen, 0 = skipped");
+    puts("Book numbers refer to the original acquisition dataset rows.");
+    if (total == 0) {
+        puts("No books selected by either algorithm.");
+        return;
+    }
+
+    while (shown < total) {
+        size_t rows = 0;
+        puts("+----------+------------+------------+----------+----------+");
+        printf("| %-8s | %10s | %10s | %8s | %8s |\n",
+               "Book #", "Price", "Demand", "Greedy", "D&C");
+        puts("+----------+------------+------------+----------+----------+");
+        while (index < count && rows < 20) {
+            size_t i = index++;
+            if (!greedy_chosen[i] && !dc_chosen[i]) continue;
+            printf("| %8zu | %10d | %10d | %8d | %8d |\n",
+                   i + 1, items[i].price, items[i].demand,
+                   greedy_chosen[i] ? 1 : 0, dc_chosen[i] ? 1 : 0);
+            ++rows;
+            ++shown;
+        }
+        puts("+----------+------------+------------+----------+----------+");
+        printf("Selected rows shown: %zu of %zu (books skipped by both are omitted).\n",
+               shown, total);
+        if (shown < total && read_int("1 Next selected page, 0 Continue to formulas: ") != 1)
+            break;
+    }
+}
+
 static void dcg_demo(void)
 {
     AcquisitionItem items[1000] = {{10, 60}, {20, 100}, {30, 120}};
     const char *kind = "counterexample";
     int count = 3, seed = 0, budget = 50;
-    int choice, page;
+    int choice, page, original_budget;
+    bool custom_budget = false;
+    bool greedy_chosen[1000], dc_chosen[1000];
 
     puts("");
     menu_border(58);
@@ -822,6 +906,7 @@ static void dcg_demo(void)
     menu_line(58, "3 Load benchmark correlated books (demand = price + 10)");
     menu_line(58, "4 View the complete acquisition CSV");
     menu_line(58, "5 0/1 knapsack demonstration (choose your budget)");
+    menu_line(58, "6 Use custom budget with example or benchmark books");
     menu_line(58, "0 Back");
     menu_border(58);
     choice = read_int("Choose a case: ");
@@ -833,6 +918,24 @@ static void dcg_demo(void)
     if (choice == 5) {
         knapsack_demo();
         return;
+    }
+    if (choice == 6) {
+        custom_budget = true;
+        puts("");
+        menu_border(46);
+        menu_line(46, "CUSTOM BUDGET | Choose candidate books");
+        menu_border(46);
+        menu_line(46, "1 Built-in 3-book counterexample");
+        menu_line(46, "2 Load benchmark random books");
+        menu_line(46, "3 Load benchmark correlated books");
+        menu_line(46, "0 Back");
+        menu_border(46);
+        choice = read_int("Choose dataset: ");
+        if (choice == 0 || choice == INT_MIN) return;
+        if (choice < 1 || choice > 3) {
+            puts("Invalid dataset choice.");
+            return;
+        }
     }
     if (choice == 2 || choice == 3) {
         kind = choice == 2 ? "random" : "correlated";
@@ -856,6 +959,20 @@ static void dcg_demo(void)
         return;
     }
 
+    original_budget = budget;
+    if (custom_budget) {
+        int total_price = 0;
+        for (int i = 0; i < count; ++i) total_price += items[i].price;
+        printf("Original benchmark/example budget: %d\n", original_budget);
+        printf("Price of all candidate books: %d\n", total_price);
+        budget = read_int("Enter your own budget (0 to total price): ");
+        if (budget < 0 || budget > total_price) {
+            puts("Invalid budget. Enter a value from 0 to the total price.");
+            return;
+        }
+        puts("This custom experiment will not replace the saved benchmark results.");
+    }
+
     printf("\nACQUISITION DATASET | Case: %s | Books: %d | Seed: %d | Budget: %d\n",
            kind, count, seed, budget);
     puts("Demand is a simulated score for expected interest, not copies available.");
@@ -876,16 +993,29 @@ static void dcg_demo(void)
         }
     }
 
-    AcquisitionResult greedy = greedy_acquisition(items, (size_t)count, budget);
-    AcquisitionResult dc = dc_acquisition(items, (size_t)count, budget);
+    AcquisitionResult greedy, dc;
+    int greedy_cost, dc_cost;
+    if (!greedy_acquisition_selected(items, (size_t)count, budget, greedy_chosen, &greedy) ||
+        !dc_acquisition_selected(items, (size_t)count, budget, dc_chosen, &dc) ||
+        !acquisition_selection_cost(items, (size_t)count, greedy_chosen,
+                                    budget, greedy, &greedy_cost) ||
+        !acquisition_selection_cost(items, (size_t)count, dc_chosen,
+                                    budget, dc, &dc_cost)) {
+        puts("Acquisition could not generate or verify the selected books.");
+        return;
+    }
     double gap = dc.value > 0 ? 100.0 * (dc.value - greedy.value) / dc.value : 0.0;
-    puts("\nACQUISITION COMPARISON (one benchmark trial)");
-    puts("+---------------------+--------------+---------------+");
-    printf("| %-19s | %12s | %13s |\n", "Method", "Total demand", "Books chosen");
-    puts("+---------------------+--------------+---------------+");
-    printf("| %-19s | %12d | %13zu |\n", "Greedy", greedy.value, greedy.selected_count);
-    printf("| %-19s | %12d | %13zu |\n", "Divide-and-conquer", dc.value, dc.selected_count);
-    puts("+---------------------+--------------+---------------+");
+    puts(custom_budget ? "\nACQUISITION COMPARISON (custom experiment)"
+                       : "\nACQUISITION COMPARISON (one benchmark trial)");
+    puts("+----------------------+------------+------------+--------+------------+");
+    printf("| %-20s | %10s | %10s | %6s | %10s |\n",
+           "Method", "Demand", "Total cost", "Books", "Remaining");
+    puts("+----------------------+------------+------------+--------+------------+");
+    printf("| %-20s | %10d | %10d | %6zu | %10d |\n",
+           "Greedy", greedy.value, greedy_cost, greedy.selected_count, budget - greedy_cost);
+    printf("| %-20s | %10d | %10d | %6zu | %10d |\n",
+           "Divide-and-conquer", dc.value, dc_cost, dc.selected_count, budget - dc_cost);
+    puts("+----------------------+------------+------------+--------+------------+");
     char difference[32], gap_text[32];
     snprintf(difference, sizeof(difference), "%d", dc.value - greedy.value);
     snprintf(gap_text, sizeof(gap_text), "%.4f%%", gap);
@@ -893,8 +1023,11 @@ static void dcg_demo(void)
     metric_row("Demand difference", difference);
     metric_row("Optimality gap", gap_text);
     metric_border();
-    show_dcg_formulas(items, (size_t)count, budget, choice == 2 || choice == 3, greedy, dc);
-    puts("Benchmark summaries average five trials per size and case.");
+    show_dcg_selections(items, (size_t)count, greedy_chosen, dc_chosen);
+    show_dcg_formulas(items, (size_t)count, budget,
+                      !custom_budget && (choice == 2 || choice == 3), greedy, dc);
+    puts(custom_budget ? "Custom budget is separate from the original benchmark averages."
+                       : "Benchmark summaries average five trials per size and case.");
 }
 
 /*
