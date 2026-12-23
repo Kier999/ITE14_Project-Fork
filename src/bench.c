@@ -1,3 +1,4 @@
+#include "bench.h"
 #include "dcg.h"
 #include "engine.h"
 #include "hash.h"
@@ -7,6 +8,40 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+
+/* Both the menu and make bench use the same project-root output directory. */
+static bool ensure_results_directory(void)
+{
+#ifdef _WIN32
+    int status = _mkdir("results");
+#else
+    int status = mkdir("results", 0777);
+#endif
+    return status == 0 || errno == EEXIST;
+}
+
+static FILE *open_result(const char *filename)
+{
+    char path[256];
+    int n = snprintf(path, sizeof(path), "results/%s", filename);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
+    FILE *file = fopen(path, "w");
+    if (file == NULL) fprintf(stderr, "Could not create %s\n", path);
+    return file;
+}
+
+static bool close_result(FILE *file)
+{
+    bool ok = !ferror(file);
+    if (fclose(file) != 0) ok = false;
+    if (!ok) fprintf(stderr, "Could not finish writing benchmark CSV.\n");
+    return ok;
+}
 
 #define SORT_SIZES_COUNT 4
 #define SORT_REPEATS 3
@@ -41,14 +76,24 @@ static void fill_pattern(Book *array, size_t length, int pattern)
     unsigned int state = 123456u;
     size_t i;
 
+    /* The same unique records appear in every pattern; only their order
+       changes. This also makes all exported datasets loadable in the menu. */
     for (i = 0; i < length; ++i) {
         array[i] = make_benchmark_book(i, &state);
-        if (pattern == 1) {
-            array[i].book_id = (int)i;
-        } else if (pattern == 2) {
-            array[i].book_id = (int)(length - i);
-        } else if (pattern == 3) {
-            array[i].book_id = (int)(state_next(&state) % 100000u);
+    }
+    if (pattern == 2) {
+        for (i = 0; i < length / 2; ++i) {
+            Book tmp = array[i];
+            array[i] = array[length - 1 - i];
+            array[length - 1 - i] = tmp;
+        }
+    } else if (pattern == 3) {
+        /* Seeded Fisher-Yates shuffle. */
+        for (i = length; i > 1; --i) {
+            size_t j = (size_t)state_next(&state) % i;
+            Book tmp = array[i - 1];
+            array[i - 1] = array[j];
+            array[j] = tmp;
         }
     }
 }
@@ -72,9 +117,28 @@ static const char *pattern_name(int pattern)
     return "random";
 }
 
-static void benchmark_sorting(void)
+/* Synthetic book fields have no commas, quotes or embedded newlines.
+   Write the actual array before the timers, not a separately generated sample. */
+static bool save_sort_dataset(const Book *array, size_t length, int pattern)
 {
-    FILE *csv = fopen("sorting_bench.csv", "w");
+    char filename[100];
+    snprintf(filename, sizeof(filename), "dataset_sort_%s_%zu.csv",
+             pattern_name(pattern), length);
+    FILE *file = open_result(filename);
+    if (!file) return false;
+    fprintf(file, "book_id,isbn,title,author,category,year,price,copies_available\n");
+    for (size_t i = 0; i < length; ++i) {
+        const Book *b = &array[i];
+        fprintf(file, "%d,%s,%s,%s,%s,%d,%.2f,%d\n", b->book_id, b->isbn,
+                b->title, b->author, b->category, b->year, b->price,
+                b->copies_available);
+    }
+    return close_result(file);
+}
+
+static bool benchmark_sorting(void)
+{
+    FILE *csv = open_result("sorting_bench.csv");
     static const SortAlgorithm algorithms[] = {
         SORT_INSERTION, SORT_MERGE_RECURSIVE, SORT_MERGE_ITERATIVE,
         SORT_HEAP, SORT_QUICK
@@ -85,8 +149,7 @@ static void benchmark_sorting(void)
         "+----------+-----------------+--------+--------------+--------------+--------------+";
     puts("\nSORTING BENCHMARK | Averages of 3 runs");
     if (csv == NULL) {
-        fprintf(stderr, "Could not create sorting_bench.csv\n");
-        return;
+        return false;
     }
     fprintf(csv, "pattern,algorithm,size,cpu_seconds,comparisons,moves\n");
 
@@ -110,13 +173,20 @@ static void benchmark_sorting(void)
                     if (array == NULL) {
                         fprintf(stderr, "Out of memory in sorting benchmark\n");
                         fclose(csv);
-                        return;
+                        return false;
                     }
                     fill_pattern(array, sort_sizes[si], (int)pi);
+                    if (ai == 0 && repeat == 0 &&
+                        !save_sort_dataset(array, sort_sizes[si], (int)pi)) {
+                        free(array);
+                        fclose(csv);
+                        return false;
+                    }
                     if (!sort_books(array, sort_sizes[si], BOOK_FIELD_ID,
                                     algorithms[ai], &ctx)) {
                         free(array);
-                        continue;
+                        fclose(csv);
+                        return false;
                     }
                     seconds += ctx.elapsed_seconds;
                     comparisons += ctx.comparisons;
@@ -141,14 +211,15 @@ static void benchmark_sorting(void)
             puts(border);
         }
     }
-    fclose(csv);
+    return close_result(csv);
 }
 
-static void benchmark_hashing(void)
+static bool benchmark_hashing(void)
 {
     static const double load_factors[] = {0.25, 0.50, 0.75, 0.90};
-    FILE *csv = fopen("hash_bench.csv", "w");
+    FILE *csv = open_result("hash_bench.csv");
     size_t lf;
+    FILE *dataset = open_result("dataset_hash_operations.csv");
 
     static const char *border =
         "+--------+--------+----------+----------+----------+----------+";
@@ -158,10 +229,12 @@ static void benchmark_hashing(void)
     printf("| %6s | %6s | %8s | %8s | %8s | %8s |\n",
            "Target", "Actual", "Insert", "Hit", "Miss", "Delete");
     puts(border);
-    if (csv == NULL) {
-        fprintf(stderr, "Could not create hash_bench.csv\n");
-        exit(EXIT_FAILURE);
+    if (!csv || !dataset) {
+        if (csv) fclose(csv);
+        if (dataset) fclose(dataset);
+        return false;
     }
+    fprintf(dataset, "target_load,capacity,operation,key,expected_position,expected_success\n");
     fprintf(csv, "target_load,actual_load,inserts,insert_probes,insert_collisions,"
                  "successful_search_probes,unsuccessful_search_probes,delete_probes,"
                  "tombstones,avg_insert_probes,avg_hit_probes,avg_miss_probes,avg_delete_probes\n");
@@ -174,10 +247,11 @@ static void benchmark_hashing(void)
         HashStats insert, hit, miss, deletion;
         double actual;
 
-        if (table == NULL) exit(EXIT_FAILURE);
+        if (table == NULL) goto failed;
         for (i = 0; i < count; ++i) {
             char isbn[20];
             snprintf(isbn, sizeof(isbn), "K%d", (int)i);
+            fprintf(dataset, "%.2f,%zu,insert,%s,%zu,1\n", load_factors[lf], capacity, isbn, i);
             if (!hash_insert(table, isbn, i)) goto failed;
         }
         actual = (double)hash_size(table) / hash_capacity(table);
@@ -187,6 +261,7 @@ static void benchmark_hashing(void)
             char isbn[20];
             size_t position;
             snprintf(isbn, sizeof(isbn), "K%d", (int)i);
+            fprintf(dataset, "%.2f,%zu,find_hit,%s,%zu,1\n", load_factors[lf], capacity, isbn, i);
             if (!hash_find(table, isbn, &position) || position != i) goto failed;
         }
         hit = hash_get_stats(table);
@@ -194,6 +269,7 @@ static void benchmark_hashing(void)
         for (i = 0; i < count; ++i) {
             char isbn[20];
             snprintf(isbn, sizeof(isbn), "M%d", (int)i);
+            fprintf(dataset, "%.2f,%zu,find_miss,%s,,0\n", load_factors[lf], capacity, isbn);
             if (hash_find(table, isbn, NULL)) goto failed;
         }
         miss = hash_get_stats(table);
@@ -201,6 +277,7 @@ static void benchmark_hashing(void)
         for (i = 0; i < count / 2; ++i) {
             char isbn[20];
             snprintf(isbn, sizeof(isbn), "K%d", (int)i);
+            fprintf(dataset, "%.2f,%zu,delete,%s,%zu,1\n", load_factors[lf], capacity, isbn, i);
             if (!hash_delete(table, isbn)) goto failed;
         }
         deletion = hash_get_stats(table);
@@ -226,11 +303,13 @@ static void benchmark_hashing(void)
 failed:
         hash_destroy(table);
         fclose(csv);
+        fclose(dataset);
         fprintf(stderr, "Hash benchmark correctness check failed\n");
-        exit(EXIT_FAILURE);
+        return false;
     }
     puts(border);
-    fclose(csv);
+    bool ok = close_result(csv);
+    return close_result(dataset) && ok;
 }
 
 /*
@@ -242,7 +321,7 @@ failed:
  * where L and B are the measured costs of one query and S is the measured
  * cost of one sort. Binary search becomes cheaper once q > S / (L - B).
  */
-static void benchmark_search_break_even(void)
+static bool benchmark_search_break_even(void)
 {
     enum { SORT_RUNS = 40, LINEAR_QUERIES = 20000, BINARY_QUERIES = 1000000 };
     const size_t length = 5000;
@@ -258,11 +337,11 @@ static void benchmark_search_break_even(void)
 
     puts("\nMeasured linear/binary/search-sort break-even");
     if (catalog == NULL) {
-        return;
+        return false;
     }
     if (!catalog_generate_random(catalog, length, 2026u)) {
         catalog_destroy(catalog);
-        return;
+        return false;
     }
     memset(&key, 0, sizeof(key));
 
@@ -273,14 +352,19 @@ static void benchmark_search_break_even(void)
         bool ok;
         if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_MERGE_RECURSIVE, &ctx)) {
             catalog_destroy(catalog);
-            return;
+            return false;
+        }
+        if (run == 0 && !catalog_save_csv(catalog, "results/dataset_search_5000.csv")) {
+            fprintf(stderr, "Could not save search dataset.\n");
+            catalog_destroy(catalog);
+            return false;
         }
         start = clock();
         ok = catalog_sort(catalog, BOOK_FIELD_ID, SORT_QUICK, &ctx);
         sort_ticks += clock() - start;
         if (!ok) {
             catalog_destroy(catalog);
-            return;
+            return false;
         }
     }
     sort_cost = (double)sort_ticks / CLOCKS_PER_SEC / SORT_RUNS;
@@ -297,7 +381,7 @@ static void benchmark_search_break_even(void)
     /* Linear search cost, on an unsorted catalog. */
     if (!catalog_sort(catalog, BOOK_FIELD_PRICE, SORT_MERGE_RECURSIVE, &ctx)) {
         catalog_destroy(catalog);
-        return;
+        return false;
     }
     start = clock();
     for (i = 0; i < LINEAR_QUERIES; ++i) {
@@ -309,7 +393,7 @@ static void benchmark_search_break_even(void)
     if (found != (size_t)BINARY_QUERIES + LINEAR_QUERIES) {
         fprintf(stderr, "Search benchmark error: some keys were not found\n");
         catalog_destroy(catalog);
-        return;
+        return false;
     }
 
     printf("catalog size:            %zu books\n", length);
@@ -323,9 +407,10 @@ static void benchmark_search_break_even(void)
         puts("break-even: none, binary search was not faster per query");
     }
 
-    csv = fopen("search_break_even.csv", "w");
+    csv = open_result("search_break_even.csv");
     if (csv == NULL) {
-        fprintf(stderr, "Could not create search_break_even.csv\n");
+        catalog_destroy(catalog);
+        return false;
     } else {
         fprintf(csv, "queries,linear_cpu_seconds,sort_plus_binary_cpu_seconds,recommended_strategy\n");
     }
@@ -360,10 +445,8 @@ static void benchmark_search_break_even(void)
     }
 
     puts(border);
-    if (csv != NULL) {
-        fclose(csv);
-    }
     catalog_destroy(catalog);
+    return close_result(csv);
 }
 
 /* Small repeatable random numbers so every machine builds the same items. */
@@ -415,12 +498,13 @@ static double dcg_time(AcquisitionResult (*fn)(const AcquisitionItem *, size_t, 
     }
 }
 
-static void benchmark_dcg(void)
+static bool benchmark_dcg(void)
 {
     enum { SEEDS = 5 };
     static const size_t sizes[] = {10, 100, 1000};
     static const char *kind_names[] = {"random", "correlated"};
-    FILE *csv = fopen("dcg_bench.csv", "w");
+    FILE *csv = open_result("dcg_bench.csv");
+    FILE *dataset = open_result("dataset_acquisition_items.csv");
     AcquisitionItem items[1000];
     AcquisitionResult greedy, divide;
     size_t s, k;
@@ -434,7 +518,13 @@ static void benchmark_dcg(void)
     printf("| %-14s | %5s | %9s | %9s | %9s | %8s | %8s | %12s | %12s |\n",
            "Case", "Items", "Budget", "Greedy", "D&C", "Avg gap%", "Max gap%", "Greedy(s)", "D&C(s)");
     puts(border);
-    if (csv != NULL) {
+    if (!csv || !dataset) {
+        if (csv) fclose(csv);
+        if (dataset) fclose(dataset);
+        return false;
+    }
+    fprintf(dataset, "case,items,seed,budget,item_number,price,demand\n");
+    {
         fprintf(csv, "case,items,avg_budget,avg_greedy_value,avg_dc_value,avg_gap_percent,max_gap_percent,avg_runtime_greedy,avg_runtime_dc\n");
     }
 
@@ -442,6 +532,10 @@ static void benchmark_dcg(void)
     {
         AcquisitionItem trap[] = {{10, 60}, {20, 100}, {30, 120}};
 
+        for (size_t i = 0; i < 3; ++i) {
+            fprintf(dataset, "counterexample,3,,50,%zu,%d,%d\n",
+                    i + 1, trap[i].price, trap[i].demand);
+        }
         greedy = greedy_acquisition(trap, 3, 50);
         divide = dc_acquisition(trap, 3, 50);
         double gt = dcg_time(greedy_acquisition, trap, 3, 50);
@@ -471,11 +565,19 @@ static void benchmark_dcg(void)
 
                 dcg_make_items(items, sizes[s], (int)k,
                                (unsigned int)(seed * 7919), &budget);
+                for (size_t i = 0; i < sizes[s]; ++i) {
+                    fprintf(dataset, "%s,%zu,%u,%d,%zu,%d,%d\n",
+                            kind_names[k], sizes[s], (unsigned int)(seed * 7919),
+                            budget, i + 1, items[i].price, items[i].demand);
+                }
                 budget_sum += budget;
                 greedy = greedy_acquisition(items, sizes[s], budget);
                 divide = dc_acquisition(items, sizes[s], budget);
                 if (greedy.value > divide.value) {
                     fprintf(stderr, "ERROR: greedy beat the optimal DP\n");
+                    fclose(csv);
+                    fclose(dataset);
+                    return false;
                 }
                 gap = divide.value > 0
                     ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0;
@@ -500,17 +602,25 @@ static void benchmark_dcg(void)
         }
     }
     puts(border);
-    if (csv != NULL) {
-        fclose(csv);
-    }
+    bool ok = close_result(csv);
+    return close_result(dataset) && ok;
 }
 
-int main(void)
+bool benchmark_run_all(void)
 {
-    benchmark_sorting();
-    benchmark_hashing();
-    benchmark_search_break_even();
-    benchmark_dcg();
-    puts("\nCSV output: sorting_bench.csv, hash_bench.csv, search_break_even.csv, dcg_bench.csv");
-    return 0;
+    if (!ensure_results_directory()) {
+        fprintf(stderr, "Could not create results directory.\n");
+        return false;
+    }
+    puts("\nRunning benchmarks. This may take several seconds.");
+    if (!benchmark_sorting() || !benchmark_hashing() ||
+        !benchmark_search_break_even() || !benchmark_dcg()) {
+        fprintf(stderr, "Benchmark did not finish. Some CSV files may be incomplete.\n");
+        return false;
+    }
+    puts("\nBenchmark complete! Open results/ in VS Code.");
+    puts("Measurements: sorting_bench.csv, hash_bench.csv, search_break_even.csv, dcg_bench.csv");
+    puts("Inputs: dataset_sort_<pattern>_<size>.csv (12 files), dataset_search_5000.csv,");
+    puts("        dataset_hash_operations.csv, dataset_acquisition_items.csv");
+    return true;
 }

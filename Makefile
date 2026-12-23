@@ -13,11 +13,11 @@ LIB_OBJECTS := $(BUILD_DIR)/engine.o $(BUILD_DIR)/search.o $(BUILD_DIR)/sort.o $
 
 all: $(BUILD_DIR)/library_system $(BUILD_DIR)/bench $(BUILD_DIR)/test_hash $(BUILD_DIR)/test_sort $(BUILD_DIR)/test_engine $(BUILD_DIR)/test_search $(BUILD_DIR)/test_dcg $(BUILD_DIR)/test_integration
 
-$(BUILD_DIR)/library_system: $(BUILD_DIR)/main.o $(LIB_OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/main.o $(LIB_OBJECTS)
+$(BUILD_DIR)/library_system: $(BUILD_DIR)/main.o $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
+	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/main.o $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
 
-$(BUILD_DIR)/bench: $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
+$(BUILD_DIR)/bench: $(BUILD_DIR)/bench_main.o $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
+	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/bench_main.o $(BUILD_DIR)/bench.o $(LIB_OBJECTS)
 
 $(BUILD_DIR)/test_hash: $(BUILD_DIR)/test_hash.o $(BUILD_DIR)/hash.o
 	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/test_hash.o $(BUILD_DIR)/hash.o
@@ -25,7 +25,7 @@ $(BUILD_DIR)/test_hash: $(BUILD_DIR)/test_hash.o $(BUILD_DIR)/hash.o
 $(BUILD_DIR)/test_sort: $(BUILD_DIR)/test_sort.o $(BUILD_DIR)/sort.o
 	$(CC) $(CFLAGS) -o $@ $(BUILD_DIR)/test_sort.o $(BUILD_DIR)/sort.o
 
-$(BUILD_DIR)/main.o: $(SRC_DIR)/main.c $(INCLUDE_DIR)/engine.h $(INCLUDE_DIR)/dcg.h $(INCLUDE_DIR)/hash.h $(INCLUDE_DIR)/sort.h
+$(BUILD_DIR)/main.o: $(SRC_DIR)/main.c $(INCLUDE_DIR)/bench.h $(INCLUDE_DIR)/engine.h $(INCLUDE_DIR)/dcg.h $(INCLUDE_DIR)/hash.h $(INCLUDE_DIR)/sort.h
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $(SRC_DIR)/main.c -o $@
 
@@ -49,9 +49,13 @@ $(BUILD_DIR)/hash.o: $(SRC_DIR)/hash.c $(INCLUDE_DIR)/hash.h
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $(SRC_DIR)/hash.c -o $@
 
-$(BUILD_DIR)/bench.o: $(SRC_DIR)/bench.c $(INCLUDE_DIR)/engine.h $(INCLUDE_DIR)/sort.h $(INCLUDE_DIR)/hash.h $(INCLUDE_DIR)/dcg.h
+$(BUILD_DIR)/bench.o: $(SRC_DIR)/bench.c $(INCLUDE_DIR)/bench.h $(INCLUDE_DIR)/engine.h $(INCLUDE_DIR)/sort.h $(INCLUDE_DIR)/hash.h $(INCLUDE_DIR)/dcg.h
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $(SRC_DIR)/bench.c -o $@
+
+$(BUILD_DIR)/bench_main.o: $(SRC_DIR)/bench_main.c $(INCLUDE_DIR)/bench.h
+	mkdir -p $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $(SRC_DIR)/bench_main.c -o $@
 
 $(BUILD_DIR)/test_hash.o: $(TEST_DIR)/test_hash.c $(INCLUDE_DIR)/hash.h
 	mkdir -p $(BUILD_DIR)
@@ -93,8 +97,7 @@ run: $(BUILD_DIR)/library_system
 	$(BUILD_DIR)/library_system
 
 bench: $(BUILD_DIR)/bench
-	mkdir -p $(RESULT_DIR)
-	cd $(RESULT_DIR) && ../$(BUILD_DIR)/bench
+	$(BUILD_DIR)/bench
 
 test: $(BUILD_DIR)/test_hash $(BUILD_DIR)/test_sort $(BUILD_DIR)/test_engine $(BUILD_DIR)/test_search $(BUILD_DIR)/test_dcg $(BUILD_DIR)/test_integration
 	@printf '\nAUTOMATED TEST RESULTS\n'; \

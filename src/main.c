@@ -1,3 +1,4 @@
+#include "bench.h"
 #include "dcg.h"
 #include "engine.h"
 #include "hash.h"
@@ -26,6 +27,7 @@ static void print_menu(void)
         "10 ISBN hash lookup",
         "11 Divide-and-conquer vs greedy",
         "12 Runtime search recommendation",
+        "13 Run benchmarks and export datasets",
         "0  Exit"
     };
     size_t i;
@@ -458,13 +460,20 @@ int main(void)
             break;
         }
         switch (choice) {
-            case 1:
-                if (!catalog_generate_random(catalog, 100, 2026u)) {
+            case 1: {
+                int count = read_int("How many books (1-10000): ");
+                if (count < 1 || count > 10000) {
+                    puts("Enter a number from 1 to 10000.");
+                    break;
+                }
+                if (!catalog_generate_random(catalog, (size_t)count, 2026u)) {
                     puts("Random generation failed.");
                 } else {
-                    puts("Generated 100 repeatable records.");
+                    printf("Generated %zu repeatable records (seed 2026).\n", catalog_size(catalog));
+                    puts("Use option 3 to save them to CSV or option 4 to view them.");
                 }
                 break;
+            }
             case 2: {
                 char filename[256];
                 printf("CSV filename: ");
@@ -520,6 +529,9 @@ int main(void)
                 break;
             case 12:
                 strategy_demo(catalog);
+                break;
+            case 13:
+                if (!benchmark_run_all()) puts("Benchmark failed; check messages above.");
                 break;
             default:
                 puts("Invalid choice.");
