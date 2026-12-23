@@ -571,6 +571,63 @@ static bool load_dcg_case(const char *kind, int count, int seed,
     return valid && loaded == count;
 }
 
+/* Show the actual numeric values used in the preceding DCG result.
+   This is explanatory output, separate from the measured algorithms. */
+static void show_dcg_formulas(const AcquisitionItem *items, size_t count,
+                              int budget, bool generated_budget,
+                              AcquisitionResult greedy, AcquisitionResult divide)
+{
+    char line[128];
+    long long total_price = 0;
+    double gap = divide.value > 0
+        ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0;
+    for (size_t i = 0; i < count; ++i) total_price += items[i].price;
+
+    puts("");
+    menu_border(72);
+    menu_line(72, "DCG FORMULAS | How these results were calculated");
+    menu_border(72);
+    menu_line(72, "1. Budget: max(1, floor(sum of all prices / 3)) for generated data.");
+    if (generated_budget) {
+        snprintf(line, sizeof(line), "   Actual: max(1, floor(%lld / 3)) = %d",
+                 total_price, budget);
+    } else {
+        snprintf(line, sizeof(line), "   Fixed/custom budget = %d (not generated using / 3).", budget);
+    }
+    menu_line(72, line);
+    menu_border(72);
+    menu_line(72, "2. Greedy priority = demand / price (largest ratio first).");
+    if (items[0].price > 0) {
+        snprintf(line, sizeof(line), "   First book: %d / %d = %.4f",
+                 items[0].demand, items[0].price,
+                 (double)items[0].demand / items[0].price);
+    } else {
+        snprintf(line, sizeof(line), "   First book is free: price = 0.");
+    }
+    menu_line(72, line);
+    snprintf(line, sizeof(line), "   Greedy total demand = sum of selected demands = %d", greedy.value);
+    menu_line(72, line);
+    menu_border(72);
+    menu_line(72, "3. D&C: best demand = max over all budget splits s:");
+    menu_line(72, "   left_DP[s] + right_DP[B - s], where B is the total budget.");
+    menu_line(72, "   Inside each half: DP = max(skip, demand + DP before this book).");
+    snprintf(line, sizeof(line), "   Optimal demand at B = %d: %d", budget, divide.value);
+    menu_line(72, line);
+    menu_border(72);
+    menu_line(72, "4. Gap (%) = (D&C demand - Greedy demand) / D&C demand * 100");
+    if (divide.value > 0) {
+        snprintf(line, sizeof(line), "   Actual: (%d - %d) / %d * 100 = %.4f%%",
+                 divide.value, greedy.value, divide.value, gap);
+    } else {
+        snprintf(line, sizeof(line), "   Optimal demand is zero; gap is defined as 0%%.");
+    }
+    menu_line(72, line);
+    menu_border(72);
+    menu_line(72, "5. Average gap = (gap1 + gap2 + gap3 + gap4 + gap5) / 5");
+    menu_line(72, "   Option 13 runs five trials and shows this calculation.");
+    menu_border(72);
+}
+
 /* A small, deliberately transparent 0/1 knapsack lesson. It builds a
    full DP table and reconstructs a feasible optimal combination, then
    verifies its result using the actual D&C and greedy routines.
@@ -713,8 +770,38 @@ static void knapsack_demo(void)
     puts("+----------------------+-------+-----------+--------+--------+");
 
     printf("D&C verifies the optimal demand: %d\n", divide.value);
-    printf("Optimality gap: %.4f%%\n", divide.value > 0
-           ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0);
+    puts("");
+    menu_border(72);
+    menu_line(72, "0/1 KNAPSACK | Worked calculations");
+    menu_border(72);
+    char calculation[128];
+    snprintf(calculation, sizeof(calculation),
+             "Greedy demand: %d*60 + %d*100 + %d*120 = %d",
+             greedy_choices[0], greedy_choices[1], greedy_choices[2], greedy.value);
+    menu_line(72, calculation);
+    snprintf(calculation, sizeof(calculation),
+             "Optimal demand: %d*60 + %d*100 + %d*120 = %d",
+             optimal_choices[0], optimal_choices[1], optimal_choices[2], divide.value);
+    menu_line(72, calculation);
+    snprintf(calculation, sizeof(calculation),
+             "Optimal cost: %d*10 + %d*20 + %d*30 = %d (budget %d)",
+             optimal_choices[0], optimal_choices[1], optimal_choices[2], optimal_cost, budget);
+    menu_line(72, calculation);
+    menu_border(72);
+    menu_line(72, "DP[i][b] = max(DP[i-1][b], demand + DP[i-1][b-price]) if it fits.");
+    if (books[BOOKS - 1].price <= budget) {
+        snprintf(calculation, sizeof(calculation),
+                 "DP[3][%d] = max(%d, %d + %d) = %d",
+                 budget, dp[2][budget], books[2].demand,
+                 dp[2][budget - books[2].price], dp[3][budget]);
+    } else {
+        snprintf(calculation, sizeof(calculation),
+                 "DP[3][%d] = DP[2][%d] = %d (book C does not fit)",
+                 budget, budget, dp[3][budget]);
+    }
+    menu_line(72, calculation);
+    menu_border(72);
+    show_dcg_formulas(books, BOOKS, budget, false, greedy, divide);
     puts("The demonstration uses a full DP table for teaching; the benchmark");
     puts("uses the existing memory-efficient divide-and-conquer solver.");
 }
@@ -806,6 +893,7 @@ static void dcg_demo(void)
     metric_row("Demand difference", difference);
     metric_row("Optimality gap", gap_text);
     metric_border();
+    show_dcg_formulas(items, (size_t)count, budget, choice == 2 || choice == 3, greedy, dc);
     puts("Benchmark summaries average five trials per size and case.");
 }
 

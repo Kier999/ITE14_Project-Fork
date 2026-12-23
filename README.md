@@ -167,3 +167,23 @@ up to the chosen budget are calculated. Budget 50 yields greedy demand
 This small table is for explanation, not part of the timing benchmark.
 The existing benchmark algorithms, files, and experimental inputs are
 unchanged, and the demo does not modify the catalog.
+
+### DCG formulas and benchmark calculations
+
+The menu 11 comparisons show the actual budget calculation, an example
+demand/price ratio, the divide-and-conquer budget-split relationship,
+and the substituted optimality-gap calculation. The knapsack lesson
+also shows the selected-book demand/cost arithmetic and the final DP
+cell calculation. Option 13 (or `make bench`) shows a bordered table
+of each of the five individual gap percentages and their mean for
+each generated dataset size and pattern. The average uses the full
+precision gap values, not the rounded display values.
+
+For a generated input, budget is `max(1, floor(total price / 3))`.
+The fixed counterexample or interactive teaching budget is supplied
+separately. Gap percentage is
+`100 * (optimal demand - greedy demand) / optimal demand`, defined
+as zero when optimal demand is zero. Mean gap is the sum of the five
+trial gaps divided by five, **not** a gap calculated from the mean
+demand values. The timed algorithm implementations and CSV schemas
+are unchanged.

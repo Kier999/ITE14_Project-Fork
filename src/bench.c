@@ -513,7 +513,8 @@ static bool benchmark_dcg(void)
     AcquisitionItem items[1000];
     AcquisitionResult greedy, divide;
     size_t s, k;
-    int seed;
+    int seed, counter_greedy = 0, counter_optimal = 0;
+    double trial_gaps[2][sizeof(sizes) / sizeof(sizes[0])][SEEDS] = {{{0}}};
 
     static const char *border =
         "+----------------+-------+-----------+-----------+-----------+----------+----------+--------------+--------------+";
@@ -543,6 +544,8 @@ static bool benchmark_dcg(void)
         }
         greedy = greedy_acquisition(trap, 3, 50);
         divide = dc_acquisition(trap, 3, 50);
+        counter_greedy = greedy.value;
+        counter_optimal = divide.value;
         double gt = dcg_time(greedy_acquisition, trap, 3, 50);
         double dt = dcg_time(dc_acquisition, trap, 3, 50);
         printf("| %-14s | %5d | %9d | %9d | %9d | %8.1f | %8.1f | %12.9f | %12.9f |\n",
@@ -588,6 +591,7 @@ static bool benchmark_dcg(void)
                     ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0;
                 gv += greedy.value;
                 dv += divide.value;
+                trial_gaps[k][s][seed - 1] = gap;
                 gap_sum += gap;
                 if (gap > gap_max) {
                     gap_max = gap;
@@ -607,6 +611,38 @@ static bool benchmark_dcg(void)
         }
     }
     puts(border);
+
+    /* Explain the exact average-gap measurements, using the same captured
+       per-trial gaps. Printing is outside the timed acquisition calls. */
+    puts("\nDCG FORMULAS AND TRIAL GAP CALCULATIONS");
+    puts("Budget (generated) = max(1, floor(total price / 3)).");
+    puts("Greedy ranks demand / price. D&C maximizes demand within the budget.");
+    puts("Gap (%) = (D&C demand - greedy demand) / D&C demand * 100.");
+    if (counter_optimal > 0) {
+        printf("Counterexample: (%d - %d) / %d * 100 = %.4f%%.\n",
+               counter_optimal, counter_greedy, counter_optimal,
+               100.0 * (counter_optimal - counter_greedy) / counter_optimal);
+    }
+    puts("Avg gap (%) = (gap 1 + gap 2 + gap 3 + gap 4 + gap 5) / 5.");
+    puts("Displayed trial values are rounded; averages use full precision.");
+    static const char *trial_border =
+        "+------------+-------+----------+----------+----------+----------+----------+----------+";
+    puts(trial_border);
+    printf("| %-10s | %5s | %8s | %8s | %8s | %8s | %8s | %8s |\n",
+           "Case", "Items", "Gap 1%", "Gap 2%", "Gap 3%", "Gap 4%", "Gap 5%", "Average");
+    puts(trial_border);
+    for (k = 0; k < 2; ++k) {
+        for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+            double sum = 0.0;
+            printf("| %-10s | %5zu ", kind_names[k], sizes[s]);
+            for (seed = 0; seed < SEEDS; ++seed) {
+                sum += trial_gaps[k][s][seed];
+                printf("| %8.4f ", trial_gaps[k][s][seed]);
+            }
+            printf("| %8.4f |\n", sum / SEEDS);
+        }
+    }
+    puts(trial_border);
     bool ok = close_result(csv);
     return close_result(dataset) && ok;
 }
