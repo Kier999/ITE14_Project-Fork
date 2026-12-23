@@ -571,6 +571,154 @@ static bool load_dcg_case(const char *kind, int count, int seed,
     return valid && loaded == count;
 }
 
+/* A small, deliberately transparent 0/1 knapsack lesson. It builds a
+   full DP table and reconstructs a feasible optimal combination, then
+   verifies its result using the actual D&C and greedy routines.
+   The full teaching table is NOT used in the timed benchmarks. */
+static void knapsack_demo(void)
+{
+    enum { BOOKS = 3, MAX_BUDGET = 60 };
+    static const AcquisitionItem books[BOOKS] = {{10, 60}, {20, 100}, {30, 120}};
+    static const char *row_names[] = {"None", "A", "A + B", "A + B + C"};
+    int dp[BOOKS + 1][MAX_BUDGET + 1] = {{0}};
+    bool optimal_choices[BOOKS] = {false};
+    bool greedy_choices[BOOKS] = {false};
+    int shown_budgets[MAX_BUDGET / 10 + 2];
+    size_t shown_count = 0;
+
+    puts("");
+    menu_border(54);
+    menu_line(54, "0/1 KNAPSACK DEMONSTRATION");
+    menu_border(54);
+    menu_line(54, "0 = skip the book; 1 = buy the book once.");
+    menu_line(54, "Goal: maximize total demand within the budget.");
+    menu_line(54, "Enter budget 50 to reproduce the benchmark example.");
+    menu_border(54);
+    puts("+-------+-------+--------+----------+");
+    printf("| %-5s | %5s | %6s | %8s |\n", "Book", "Price", "Demand", "Ratio");
+    puts("+-------+-------+--------+----------+");
+    for (int i = 0; i < BOOKS; ++i) {
+        printf("| %-5c | %5d | %6d | %8.2f |\n", 'A' + i,
+               books[i].price, books[i].demand,
+               (double)books[i].demand / books[i].price);
+    }
+    puts("+-------+-------+--------+----------+");
+
+    const int budget = read_int("Enter purchase budget (0-60): ");
+    if (budget < 0 || budget > MAX_BUDGET) {
+        puts("Please enter an integer budget from 0 to 60.");
+        return;
+    }
+
+    /* Each row uses only the previous row. A book can never be bought
+       twice: dp[i-1][...] excludes the current book from the earlier state. */
+    for (int i = 1; i <= BOOKS; ++i) {
+        for (int b = 0; b <= budget; ++b) {
+            int skip = dp[i - 1][b];
+            int take = -1; /* infeasible unless the book fits */
+            if (books[i - 1].price <= b) {
+                take = books[i - 1].demand + dp[i - 1][b - books[i - 1].price];
+            }
+            dp[i][b] = take > skip ? take : skip;
+        }
+    }
+
+    int remaining = budget, optimal_cost = 0, optimal_count = 0;
+    for (int i = BOOKS; i >= 1; --i) {
+        /* Strict improvement means this book was included. On ties skip it. */
+        if (dp[i][remaining] > dp[i - 1][remaining]) {
+            optimal_choices[i - 1] = true;
+            remaining -= books[i - 1].price;
+            optimal_cost += books[i - 1].price;
+            ++optimal_count;
+        }
+    }
+
+    /* Ratios are in strict descending order (A = 6, B = 5, C = 4).
+       This reproduces the greedy choices for this fixed teaching example. */
+    int greedy_cost = 0, greedy_value = 0, greedy_count = 0;
+    remaining = budget;
+    for (int i = 0; i < BOOKS; ++i) {
+        if (books[i].price <= remaining) {
+            greedy_choices[i] = true;
+            remaining -= books[i].price;
+            greedy_cost += books[i].price;
+            greedy_value += books[i].demand;
+            ++greedy_count;
+        }
+    }
+
+    AcquisitionResult greedy = greedy_acquisition(books, BOOKS, budget);
+    AcquisitionResult divide = dc_acquisition(books, BOOKS, budget);
+    if (divide.value != dp[BOOKS][budget] ||
+        greedy.value != greedy_value ||
+        greedy.selected_count != (size_t)greedy_count ||
+        optimal_cost > budget || greedy_cost > budget) {
+        puts("Demonstration verification failed.");
+        return;
+    }
+
+    /* Show all capacities divisible by 10 plus the exact user budget.
+       Every integer capacity has actually been computed above. */
+    for (int b = 0; b <= budget; b += 10)
+        shown_budgets[shown_count++] = b;
+    if (budget % 10 != 0) shown_budgets[shown_count++] = budget;
+
+    printf("\nDP TABLE | Best total demand at each budget (max %d)\n", budget);
+    puts("Each row uses only the books listed so far.");
+    puts("DP = max(skip, demand + previous row at remaining budget).");
+    for (int i = 0; i <= BOOKS; ++i) {
+        if (i == 0) {
+            printf("+-----------+");
+            for (size_t col = 0; col < shown_count; ++col) printf("-------+");
+            putchar('\n');
+            printf("| %-9s |", "Books");
+            for (size_t col = 0; col < shown_count; ++col)
+                printf(" %5d |", shown_budgets[col]);
+            putchar('\n');
+        }
+        printf("+-----------+");
+        for (size_t col = 0; col < shown_count; ++col) printf("-------+");
+        putchar('\n');
+        printf("| %-9s |", row_names[i]);
+        for (size_t col = 0; col < shown_count; ++col)
+            printf(" %5d |", dp[i][shown_budgets[col]]);
+        putchar('\n');
+    }
+    printf("+-----------+");
+    for (size_t col = 0; col < shown_count; ++col) printf("-------+");
+    putchar('\n');
+
+    puts("\nBOOK SELECTION | 0 = skip, 1 = buy");
+    puts("+-------+-------+--------+--------+---------+");
+    printf("| %-5s | %5s | %6s | %6s | %7s |\n",
+           "Book", "Price", "Demand", "Greedy", "Optimal");
+    puts("+-------+-------+--------+--------+---------+");
+    for (int i = 0; i < BOOKS; ++i) {
+        printf("| %-5c | %5d | %6d | %6d | %7d |\n",
+               'A' + i, books[i].price, books[i].demand,
+               greedy_choices[i] ? 1 : 0, optimal_choices[i] ? 1 : 0);
+    }
+    puts("+-------+-------+--------+--------+---------+");
+
+    puts("\nFINAL COMPARISON");
+    puts("+----------------------+-------+-----------+--------+--------+");
+    printf("| %-20s | %5s | %9s | %6s | %6s |\n",
+           "Method", "Books", "Cost", "Demand", "Left");
+    puts("+----------------------+-------+-----------+--------+--------+");
+    printf("| %-20s | %5d | %9d | %6d | %6d |\n",
+           "Greedy", greedy_count, greedy_cost, greedy.value, budget - greedy_cost);
+    printf("| %-20s | %5d | %9d | %6d | %6d |\n",
+           "0/1 knapsack", optimal_count, optimal_cost, divide.value, budget - optimal_cost);
+    puts("+----------------------+-------+-----------+--------+--------+");
+
+    printf("D&C verifies the optimal demand: %d\n", divide.value);
+    printf("Optimality gap: %.4f%%\n", divide.value > 0
+           ? 100.0 * (divide.value - greedy.value) / divide.value : 0.0);
+    puts("The demonstration uses a full DP table for teaching; the benchmark");
+    puts("uses the existing memory-efficient divide-and-conquer solver.");
+}
+
 static void dcg_demo(void)
 {
     AcquisitionItem items[1000] = {{10, 60}, {20, 100}, {30, 120}};
@@ -586,12 +734,17 @@ static void dcg_demo(void)
     menu_line(58, "2 Load benchmark random books");
     menu_line(58, "3 Load benchmark correlated books (demand = price + 10)");
     menu_line(58, "4 View the complete acquisition CSV");
+    menu_line(58, "5 0/1 knapsack demonstration (choose your budget)");
     menu_line(58, "0 Back");
     menu_border(58);
     choice = read_int("Choose a case: ");
     if (choice == 0 || choice == INT_MIN) return;
     if (choice == 4) {
         view_benchmark_csv("results/dataset_acquisition_items.csv");
+        return;
+    }
+    if (choice == 5) {
+        knapsack_demo();
         return;
     }
     if (choice == 2 || choice == 3) {

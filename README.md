@@ -144,3 +144,26 @@ CSV values in aligned, bordered columns, with 20 rows per page. If a table
 has too many columns for a normally sized terminal, it is split into
 stacked panels with matching original row numbers. The CSV contents,
 algorithm inputs, and benchmark calculations are unchanged.
+
+### Interactive 0/1 knapsack demonstration
+
+Select main menu **11**, then **5**, and enter a budget from 0 through 60.
+The three candidate books are the existing benchmark counterexample:
+A (price 10, demand 60), B (20, 100), and C (30, 120). The demonstration
+displays demand/price ratios, a bordered dynamic programming table, the
+0/1 decision for each book, each strategy's total cost and demand,
+remaining budget, and optimality gap.
+
+The teaching table uses the include-or-skip recurrence
+`dp[i][b] = max(dp[i-1][b], demand[i-1] + dp[i-1][b-price[i-1]])`
+when the book fits (otherwise it skips the book). Each row reads only the
+previous row, so each book is selected at most once. The final table is
+traced backward to reconstruct an optimal selection, and the result is
+verified against the existing divide-and-conquer solver. The demo shows
+every tenth capacity plus the exact chosen budget; all integer capacities
+up to the chosen budget are calculated. Budget 50 yields greedy demand
+160 and optimal demand 220 (27.2727% gap).
+
+This small table is for explanation, not part of the timing benchmark.
+The existing benchmark algorithms, files, and experimental inputs are
+unchanged, and the demo does not modify the catalog.
