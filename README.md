@@ -69,7 +69,7 @@ From the project root, run `make run`.
 - Option **3** saves your current catalog to a CSV path you type (for example, `books_1000.csv`).
 - Option **4** lists every book and shows the total count.
 - Option **13** executes the same benchmark harness as `make bench`, prints the measurement tables, and exports both the results and the exact inputs. It does not replace the catalog you are currently working with.
-- Option **14** opens a menu of all 19 generated CSV files. Choices 1–13 load the original book datasets into the catalog and preview the first 10 books. Choices 14–19 view the hash/acquisition input records and the four benchmark measurement CSVs, 20 rows per page, without replacing the catalog.
+- Option **14** opens a menu of all 20 generated CSV files. Choices 1–13 load the original book datasets into the catalog and preview the first 10 books. Choices 14–20 view the hash/acquisition input records and the five benchmark measurement CSVs, 20 rows per page, without replacing the catalog.
 
 ## Benchmark outputs
 
@@ -78,6 +78,7 @@ Run `make bench` from the project root, or select option 13 in the menu. The pro
 - `sorting_bench.csv` (time, comparisons, record moves and actual swaps)
 - `hash_bench.csv`
 - `search_break_even.csv`
+- `search_metrics.csv` (measured sort and per-query costs, with sample counts)
 - `dcg_bench.csv`
 
 The same run also writes the following **input datasets**, separately from the measurements:
@@ -91,7 +92,7 @@ The same run also writes the following **input datasets**, separately from the m
 
 The book datasets can be opened in Excel/VS Code, loaded through menu option 14 by number, or loaded through option 2 by supplying their paths. For example, after running the benchmarks, select option 14, then choice 12 (random - 5000 books). The exact original input order is imported, and the first 10 records are displayed. Menu option 4 lists all 5,000 books; options 7–10 allow you to sort and search them. Loading replaces the current catalog, so save it first if needed. Loading does not certify a sorted state; use option 7 before binary search.
 
-The hash and acquisition inputs and benchmark measurements have different CSV formats because they are not regular catalog records. With option 14, select entries 14–19 to explore them without changing your book catalog. Entry 15 opens the acquisition case loader; the other entries open the original CSV viewer. Enter 1 for the next CSV page or 0 to return to the main menu. If a file has not been created, run option 13 or `make bench` first.
+The hash and acquisition inputs and benchmark measurements have different CSV formats because they are not regular catalog records. With option 14, select entries 14–20 to explore them without changing your book catalog. Entry 15 opens the acquisition case loader; the other entries open the original CSV viewer. Enter 1 for the next CSV page or 0 to return to the main menu. If a file has not been created, run option 13 or `make bench` first.
 
 Sorting measurements cover 100, 500, 1,000, and 5,000 records across sorted, reversed, and random inputs (three runs per case). The patterns use the same unique book IDs and ISBNs, with a deterministic shuffle for random order. Dataset export is outside the measured sorting time. A swap exchanges two book records and counts as three record moves (temporary copy, first assignment, second assignment). The separate `swaps` column counts exchanges only; insertion and both merge variants use shifts/copies instead of pairwise exchanges, so they may have zero swaps even when their move counts are high. Menu option 7 reports both counts for a sort. Old measurements from before the shuffle change should be regenerated. Search uses ID `(i * 7919u) % 5000 + 1` for query number i (zero-based), 20,000 linear queries and 1,000,000 binary queries on the ID-sorted version of the same dataset. The search CSV reports predicted aggregate costs using measured per-operation costs, not independently timed query batches.
 
@@ -220,3 +221,33 @@ The existing benchmark inputs and non-timing measurements are preserved.
 The new trace functions do not replace the compact greedy benchmark path;
 D&C's optional selection flags are used only for interactive output.
 CPU timings may vary when rerunning the benchmarks.
+
+
+### Presentation evidence and why the load-factor ceiling is 0.75
+
+Run `make bench` or option 13 first. Option **15** reads the generated
+CSV files; it does not run another timed benchmark or change the catalog.
+Choose 1 for the slide-by-slide current evidence: search component costs,
+break-even calculation and query totals, sorting timings/comparisons/moves/
+swaps for 5,000 books, growth checks, merge variants, hash probes/tombstones,
+and acquisition gap results. Run `make test` to verify the six test suites.
+Option 14 also exposes the underlying input datasets and measurements.
+
+Choose 2 for the hash-load explanation using the actual saved probe totals.
+Load factor = live keys / capacity. A 0.75 ceiling leaves about 25% of slots
+empty before deletions, balancing memory use with short probe chains. In
+the normal catalog, the hash table grows before an insertion would exceed
+75% live load. In the fixed-capacity benchmark, resizing is disabled, so
+the program can compare 0.25, 0.50, 0.75 and 0.90 directly. The evidence
+shows occupied and empty slots, total misses divided by the number of miss
+queries, and the ratio of miss probes at 0.90 versus 0.75. Hit and miss
+measurements precede deletion; tombstone counts follow deletion. There is
+no universally optimal threshold, and poor key distribution can still
+produce O(n) worst-case lookups.
+
+Choose 3 to reference numerical claims in the original defense deck. These
+are explicitly historical slide-reported values, not measurements produced
+by this version. The earlier supplied results and the revised benchmark
+do not reproduce every old slide number. Use option 15, choice 1, to
+replace outdated slide numbers with the latest real measurements. The
+measured CPU times vary; input changes can also affect operation counts.

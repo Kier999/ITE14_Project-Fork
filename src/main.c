@@ -51,6 +51,7 @@ static void print_menu(void)
         "12 Runtime search recommendation",
         "13 Run benchmarks and export datasets",
         "14 Open benchmark datasets/results",
+        "15 Presentation benchmark evidence",
         "0  Exit"
     };
     size_t i;
@@ -296,7 +297,7 @@ static void view_benchmark_csv(const char *path)
     fclose(file);
 }
 
-/* Make all 19 files from benchmark_run_all available without typing paths.
+/* Make all 20 files from benchmark_run_all available without typing paths.
    Only book-formatted datasets can replace the current catalog. */
 static void dcg_demo(void);
 
@@ -325,7 +326,8 @@ static void benchmark_dataset_menu(Catalog *catalog)
         {"Sorting benchmark results", "sorting_bench.csv", false},
         {"Hashing benchmark results", "hash_bench.csv", false},
         {"Search break-even results", "search_break_even.csv", false},
-        {"Divide-and-conquer vs greedy results", "dcg_bench.csv", false}
+        {"Divide-and-conquer vs greedy results", "dcg_bench.csv", false},
+        {"Measured search component costs", "search_metrics.csv", false}
     };
     const size_t total = sizeof(entries) / sizeof(entries[0]);
     int choice;
@@ -354,7 +356,7 @@ static void benchmark_dataset_menu(Catalog *catalog)
     menu_line(54, " 0. Back to main menu");
     menu_border(54);
     puts("Entries 1-13 replace the catalog. Save your old catalog first if needed.");
-    puts("Entries 14-19 show benchmark data/results without changing your catalog.");
+    puts("Entries 14-20 show benchmark data/results without changing your catalog.");
     choice = read_int("Choose a dataset or result: ");
     if (choice == 0) return;
     if (choice < 1 || (size_t)choice > total) {
@@ -1203,6 +1205,25 @@ static void strategy_demo(Catalog *catalog)
     metric_border();
 }
 
+static void defense_evidence_menu(void)
+{
+    menu_border(54);
+    menu_line(54, "PRESENTATION BENCHMARK EVIDENCE");
+    menu_border(54);
+    menu_line(54, "1 Current saved results (all slide comparisons)");
+    menu_line(54, "2 Why 0.75 hashing? Formula and measured probes");
+    menu_line(54, "3 Original slide numbers (historical reference)");
+    menu_line(54, "0 Back");
+    menu_border(54);
+    switch (read_int("Choose evidence: ")) {
+        case 1: benchmark_show_defense_evidence(); break;
+        case 2: benchmark_show_hash_explanation(); break;
+        case 3: benchmark_show_presentation_reference(); break;
+        case 0: break;
+        default: puts("Invalid evidence choice."); break;
+    }
+}
+
 int main(void)
 {
     Catalog *catalog = catalog_create();
@@ -1307,6 +1328,9 @@ int main(void)
                 break;
             case 14:
                 benchmark_dataset_menu(catalog);
+                break;
+            case 15:
+                defense_evidence_menu();
                 break;
             default:
                 puts("Invalid choice.");

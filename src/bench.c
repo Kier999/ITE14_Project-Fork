@@ -412,6 +412,22 @@ static bool benchmark_search_break_even(void)
         puts("break-even: none, binary search was not faster per query");
     }
 
+    /* Save the measured component costs as well as the derived query totals.
+       Option 15 reads these exact costs, not rounded terminal estimates. */
+    FILE *metrics = open_result("search_metrics.csv");
+    if (!metrics) {
+        catalog_destroy(catalog);
+        return false;
+    }
+    fprintf(metrics, "books,sort_repeats,linear_queries,binary_queries,sort_seconds,linear_seconds_per_query,binary_seconds_per_query\n");
+    fprintf(metrics, "%zu,%d,%d,%d,%.12f,%.12f,%.12f\n",
+            length, SORT_RUNS, LINEAR_QUERIES, BINARY_QUERIES,
+            sort_cost, linear_cost, binary_cost);
+    if (!close_result(metrics)) {
+        catalog_destroy(catalog);
+        return false;
+    }
+
     csv = open_result("search_break_even.csv");
     if (csv == NULL) {
         catalog_destroy(catalog);
@@ -660,8 +676,272 @@ bool benchmark_run_all(void)
         return false;
     }
     puts("\nBenchmark complete! Open results/ in VS Code.");
-    puts("Measurements: sorting_bench.csv, hash_bench.csv, search_break_even.csv, dcg_bench.csv");
+    puts("Measurements: sorting_bench.csv, hash_bench.csv, search_break_even.csv,");
+    puts("              search_metrics.csv, dcg_bench.csv");
+    puts("Use main menu option 15 to review the presentation evidence.");
     puts("Inputs: dataset_sort_<pattern>_<size>.csv (12 files), dataset_search_5000.csv,");
     puts("        dataset_hash_operations.csv, dataset_acquisition_items.csv");
     return true;
+}
+
+/* Read-only evidence: never write over measurements or substitute old slides
+   for an experimental result. Each reader expects the generated CSV format. */
+static FILE *read_evidence(const char *name)
+{
+    char path[256], header[512];
+    snprintf(path, sizeof(path), "results/%s", name);
+    FILE *file = fopen(path, "r");
+    if (file && fgets(header, sizeof(header), file)) return file;
+    if (file) fclose(file);
+    printf("Missing or empty %s. Run option 13 (or make bench).\n", path);
+    return NULL;
+}
+
+static void evidence_incomplete(void)
+{
+    puts("CSV is incomplete or in an older format. Run option 13 again.");
+}
+
+static void evidence_search(void)
+{
+    FILE *file = read_evidence("search_metrics.csv");
+    size_t n, sorts, linear_queries, binary_queries;
+    double s, l, b;
+    if (!file) return;
+    int fields = fscanf(file, "%zu,%zu,%zu,%zu,%lf,%lf,%lf",
+                        &n, &sorts, &linear_queries, &binary_queries, &s, &l, &b);
+    fclose(file);
+    if (fields != 7 || n != 5000 || !sorts || !linear_queries || !binary_queries ||
+        s < 0 || l < 0 || b < 0) {
+        evidence_incomplete();
+        return;
+    }
+    puts("\nSLIDES 2, 6 AND 8 | SEARCH BREAK-EVEN");
+    printf("%zu books; %zu sorts, %zu linear queries, %zu binary queries.\n",
+           n, sorts, linear_queries, binary_queries);
+    const char *border = "+--------------------------+----------------+";
+    puts(border);
+    printf("| %-24s | %14s |\n", "Measured component", "Microseconds");
+    puts(border);
+    printf("| %-24s | %14.3f |\n", "One sort (S)", s * 1e6);
+    printf("| %-24s | %14.3f |\n", "One linear search (L)", l * 1e6);
+    printf("| %-24s | %14.3f |\n", "One binary search (B)", b * 1e6);
+    puts(border);
+    puts("Linear total = Q * L; sort + binary total = S + Q * B.");
+    if (l > b) {
+        double threshold = s / (l - b);
+        printf("Q > S / (L - B) = %.3f / (%.3f - %.3f) = %.2f queries.\n",
+               s * 1e6, l * 1e6, b * 1e6, threshold);
+        if (b > 0) printf("Per-query speedup = L / B = %.2fx.\n", l / b);
+    } else {
+        puts("No break-even: measured binary cost is not lower than linear cost.");
+    }
+    puts("Totals below are estimated from measured component costs.");
+    border = "+----------+--------------+--------------+------------------+";
+    puts(border);
+    printf("| %8s | %12s | %12s | %-16s |\n",
+           "Queries", "Linear (ms)", "Sort+bin(ms)", "Cheaper");
+    puts(border);
+    const size_t queries[] = {1, 64, 256, 512, 4096};
+    for (size_t i = 0; i < sizeof(queries) / sizeof(queries[0]); ++i) {
+        double lt = queries[i] * l, bt = s + queries[i] * b;
+        printf("| %8zu | %12.6f | %12.6f | %-16s |\n",
+               queries[i], lt * 1000, bt * 1000, lt <= bt ? "Linear" : "Sort + binary");
+    }
+    puts(border);
+}
+
+static void evidence_sorting(void)
+{
+    FILE *file = read_evidence("sorting_bench.csv");
+    char line[512], pattern[20], algorithm[32];
+    size_t n, rows = 0;
+    double seconds, fastest = -1.0;
+    char fastest_name[32] = "";
+    unsigned long long comparisons, moves, swaps;
+    unsigned long long sorted = 0, random1000 = 0, random5000 = 0, merge = 0;
+    if (!file) return;
+    puts("\nSLIDES 3, 6 AND 7 | SORTING 5,000 BOOKS");
+    puts("Four sorting families, five implementations; averages of three runs.");
+    const char *border =
+        "+----------+-----------------+-------------+-------------+-------------+-------------+";
+    puts(border);
+    printf("| %-8s | %-15s | %11s | %11s | %11s | %11s |\n",
+           "Pattern", "Algorithm", "CPU (ms)", "Comparisons", "Moves", "Swaps");
+    puts(border);
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "%19[^,],%31[^,],%zu,%lf,%llu,%llu,%llu",
+                   pattern, algorithm, &n, &seconds, &comparisons, &moves, &swaps) != 7) {
+            fclose(file); puts(border); evidence_incomplete(); return;
+        }
+        if (!strcmp(pattern, "random") && !strcmp(algorithm, "insertion") && n == 1000)
+            random1000 = comparisons;
+        if (n != 5000) continue;
+        printf("| %-8s | %-15s | %11.3f | %11llu | %11llu | %11llu |\n",
+               pattern, algorithm, seconds * 1000, comparisons, moves, swaps);
+        ++rows;
+        if (!strcmp(pattern, "sorted") && !strcmp(algorithm, "insertion"))
+            sorted = comparisons;
+        if (!strcmp(pattern, "random")) {
+            if (!strcmp(algorithm, "insertion")) random5000 = comparisons;
+            if (!strcmp(algorithm, "merge_recursive")) merge = comparisons;
+            if (fastest < 0 || seconds < fastest) {
+                fastest = seconds;
+                snprintf(fastest_name, sizeof(fastest_name), "%s", algorithm);
+            }
+        }
+    }
+    fclose(file);
+    puts(border);
+    if (rows != 15 || !sorted || !random1000 || !random5000 || !merge) {
+        evidence_incomplete(); return;
+    }
+    printf("Sorted insertion: n - 1 = 4999; measured = %llu.\n", sorted);
+    printf("Random insertion: %llu -> %llu comparisons (1000 -> 5000 books).\n",
+           random1000, random5000);
+    printf("Work grew %.2fx; a 5x input predicts about 5^2 = 25x quadratic work.\n",
+           (double)random5000 / random1000);
+    printf("Recursive merge: %llu comparisons versus n * log2(n) ~ 61439.\n", merge);
+    printf("Fastest random case in this run: %s (%.3f ms).\n", fastest_name, fastest * 1000);
+    puts("Insertion: nearly sorted; merge/heap: O(n log n) worst case.");
+    puts("Quick: O(n log n) average, O(n^2) worst case.");
+    puts("Recursive merge uses stack frames; iterative merge avoids recursion.");
+}
+
+void benchmark_show_hash_explanation(void)
+{
+    FILE *file = read_evidence("hash_bench.csv");
+    const size_t capacity = 1009;
+    char line[512];
+    double target, actual, insert_avg, hit_avg, miss_avg, delete_avg;
+    size_t inserts, tombstones, rows = 0;
+    unsigned long long insert, collisions, hit, miss, deletion;
+    size_t count75 = 0, count90 = 0;
+    unsigned long long miss75 = 0, miss90 = 0;
+    double avg25 = 0.0;
+    puts("\nSLIDE 4 | WHY USE A 0.75 HASH LOAD FACTOR?");
+    puts("Load factor (alpha) = occupied slots / total capacity.");
+    puts("Linear probing checks the next slot after a collision.");
+    puts("At 0.75, about one slot out of four is empty before deletions.");
+    puts("More empty slots generally mean shorter probe chains, especially for misses.");
+    puts("The normal hash table grows before an insertion would exceed 75% live load.");
+    puts("This is a practical space/speed trade-off, not a mathematical optimum.");
+    puts("The benchmark disables resizing to compare all four target load levels.");
+    if (!file) return;
+
+    const char *border =
+        "+--------+----------+--------+--------+----------+----------+----------+------------+";
+    puts(border);
+    printf("| %6s | %8s | %6s | %6s | %8s | %8s | %8s | %10s |\n",
+           "Target", "Actual", "Used", "Empty", "Hit avg", "Miss avg", "Tombs", "Collisions");
+    puts(border);
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "%lf,%lf,%zu,%llu,%llu,%llu,%llu,%llu,%zu,%lf,%lf,%lf,%lf",
+                   &target, &actual, &inserts, &insert, &collisions, &hit, &miss,
+                   &deletion, &tombstones, &insert_avg, &hit_avg, &miss_avg, &delete_avg) != 13
+            || !inserts || inserts > capacity) {
+            fclose(file); puts(border); evidence_incomplete(); return;
+        }
+        printf("| %6.2f | %8.6f | %6zu | %6zu | %8.2f | %8.2f | %8zu | %10llu |\n",
+               target, actual, inserts, capacity - inserts, hit_avg, miss_avg, tombstones, collisions);
+        ++rows;
+        if (target == 0.25) avg25 = (double)miss / inserts;
+        if (target == 0.75) { count75 = inserts; miss75 = miss; }
+        if (target == 0.90) { count90 = inserts; miss90 = miss; }
+    }
+    fclose(file);
+    puts(border);
+    if (rows != 4 || !count75 || !count90 || !miss75 || avg25 <= 0) {
+        evidence_incomplete(); return;
+    }
+    double avg75 = (double)miss75 / count75;
+    double avg90 = (double)miss90 / count90;
+    printf("Fixed capacity: %zu slots (before deletion).\n", capacity);
+    printf("At target 0.75: %zu / %zu = %.6f; %zu empty slots.\n",
+           count75, capacity, (double)count75 / capacity, capacity - count75);
+    puts("Average unsuccessful probes = total unsuccessful probes / misses.");
+    printf("0.75: %llu / %zu = %.2f probes per miss.\n", miss75, count75, avg75);
+    printf("0.90: %llu / %zu = %.2f probes per miss.\n", miss90, count90, avg90);
+    printf("0.90 needs %.2fx as many miss probes as 0.75, and %.2fx as many as 0.25.\n",
+           avg90 / avg75, avg90 / avg25);
+    puts("Tombstones mark deleted keys; searches must keep probing through them.");
+    puts("Hit/miss averages were measured BEFORE deletion; tombstones are counted AFTER.");
+    puts("Expected O(1) hashing assumes a good key distribution and controlled load.");
+    puts("Worst case is O(n) when collisions produce long probe chains.");
+}
+
+static void evidence_dcg(void)
+{
+    FILE *file = read_evidence("dcg_bench.csv");
+    char line[512], name[24];
+    size_t items, rows = 0;
+    double budget, greedy, exact, gap, max_gap, greedy_s, exact_s;
+    if (!file) return;
+    puts("\nSLIDE 5 | DIVIDE-AND-CONQUER VS GREEDY");
+    const char *border =
+        "+----------------+-------+------------+------------+------------+----------+";
+    puts(border);
+    printf("| %-14s | %5s | %10s | %10s | %10s | %8s |\n",
+           "Case", "Books", "Avg budget", "Greedy", "Optimal", "Avg gap%");
+    puts(border);
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "%23[^,],%zu,%lf,%lf,%lf,%lf,%lf,%lf,%lf",
+                   name, &items, &budget, &greedy, &exact, &gap, &max_gap,
+                   &greedy_s, &exact_s) != 9) {
+            fclose(file); puts(border); evidence_incomplete(); return;
+        }
+        printf("| %-14s | %5zu | %10.2f | %10.2f | %10.2f | %8.4f |\n",
+               name, items, budget, greedy, exact, gap);
+        ++rows;
+    }
+    fclose(file);
+    puts(border);
+    if (rows != 7) { evidence_incomplete(); return; }
+    puts("Gap = (optimal demand - greedy demand) / optimal demand * 100.");
+    puts("Generated cases: each gap is calculated per trial, then averaged over five trials.");
+    puts("The 3-book counterexample is one trial, not an average of five.");
+    puts("Use option 11 to show selected books, formulas, custom budgets and the 0/1 DP table.");
+}
+
+void benchmark_show_defense_evidence(void)
+{
+    puts("\n+---------------------------------------------------------+");
+    puts("| PRESENTATION EVIDENCE: CURRENT SAVED BENCHMARK RESULTS  |");
+    puts("+---------------------------------------------------------+");
+    puts("Results are read from CSVs produced by option 13 or make bench.");
+    puts("Rerun all benchmarks before your defense; CPU timings vary by run.");
+    evidence_search();
+    evidence_sorting();
+    benchmark_show_hash_explanation();
+    evidence_dcg();
+    puts("\nSLIDES 1, 7 AND 8 | VALIDATION AND INFORMATION HIDING");
+    puts("Use 'make test' in the terminal for the six real test-suite outcomes.");
+    puts("Catalog internals are hidden in engine.c; engine.h exposes the public API.");
+    puts("Loading a file resets sorted state and rebuilds the ISBN hash table.");
+    puts("Use option 14 to open the exact measurement files and input datasets.");
+}
+
+void benchmark_show_presentation_reference(void)
+{
+    puts("\n+---------------------------------------------------------+");
+    puts("| ORIGINAL SLIDES: HISTORICAL REFERENCE, NOT A NEW RESULT |");
+    puts("+---------------------------------------------------------+");
+    puts("The following numbers were reported in the supplied presentation.");
+    puts("They do not all match the saved CSVs or the revised benchmark inputs.");
+    puts("Do not report them as a newly reproduced run; use current evidence instead.");
+    puts("\nSlide 1/8: 5,000 books; 6/6 suites reported passing.");
+    puts("Slide 2/6/8: sort 3606.425 us, linear 8.820 us, binary 0.136 us;");
+    puts("             break-even ~415 searches; ~65x per-query speedup.");
+    puts("Slide 3: random insertion 143.148 ms, recursive merge 4.956 ms,");
+    puts("         heap 5.359 ms, quick 2.621 ms;");
+    puts("         sorted insertion 0.271 ms, reverse insertion 253.081 ms.");
+    puts("Slide 4: 1009 slots; reported miss probes 1.86 (0.25), 31.5 (0.90), ~17x;");
+    puts("         recommended ceiling 0.75; tombstones 126, 252, 378, 454.");
+    puts("Slide 5: budget 50, greedy 160, exact 220, gap 27.3%;");
+    puts("         current evidence shows all random/correlated chart gaps.");
+    puts("Slide 6: sorted insertion 4999 comparisons; random 248712 -> 6241449;");
+    puts("         random recursive merge 55248 comparisons vs ~61439.");
+    puts("Slide 7: recursive merge 55248 comparisons, 4.956 ms, 123616 moves;");
+    puts("         iterative merge 56864 comparisons, 4.979 ms, 130000 moves.");
+    puts("\nUse the current evidence menu, not these old values, to update the slides.");
 }

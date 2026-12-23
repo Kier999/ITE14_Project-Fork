@@ -1,0 +1,2 @@
+books,sort_repeats,linear_queries,binary_queries,sort_seconds,linear_seconds_per_query,binary_seconds_per_query
+5000,40,20000,1000000,0.003345075000,0.000005995200,0.000000134213
