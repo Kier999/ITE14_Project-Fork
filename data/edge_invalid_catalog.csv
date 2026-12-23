@@ -1,0 +1,3 @@
+book_id,isbn,title,author,category,year,price,copies_available
+900,EDGE-CSV-1,First row,Demo Author,Demo,2026,10.00,2
+900,EDGE-CSV-2,Duplicate ID,Demo Author,Demo,2026,20.00,1

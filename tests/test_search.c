@@ -39,6 +39,8 @@ int main(void)
     assert(ctx.comparisons == 0);
     assert(catalog_binary_search_recursive(catalog, BOOK_FIELD_ID, key, &ctx) == NULL);
     assert(ctx.comparisons == 0);
+    printf("  Empty catalog: all three searches return NULL; %llu comparisons.\n",
+           ctx.comparisons);
 
     {
         Book a = make_book(5, "ISBN-5", 2005, 50.0);
@@ -58,6 +60,7 @@ int main(void)
         assert(found->isbn[0] != '\0');
         assert(found == catalog_get(catalog, 0));
         assert(ctx.comparisons == 1);
+        printf("  Linear match: year %d, %llu comparison(s).\n", found->year, ctx.comparisons);
 
         /* Binary search must refuse while the catalog is unsorted. */
         assert(catalog_binary_search_iterative(catalog, BOOK_FIELD_YEAR,
@@ -65,6 +68,7 @@ int main(void)
         assert(catalog_binary_search_recursive(catalog, BOOK_FIELD_YEAR,
                                                key, &ctx) == NULL);
 
+        puts("  Unsorted binary lookup: iterative and recursive refused.");
         assert(catalog_sort(catalog, BOOK_FIELD_YEAR, SORT_QUICK, &ctx));
 
         found = catalog_binary_search_iterative(catalog, BOOK_FIELD_YEAR,
@@ -79,6 +83,7 @@ int main(void)
         assert(found->year == 2005);
         assert(found == catalog_get(catalog, 1));
 
+        printf("  Sorted duplicate-year lookup: both returned first match, year %d.\n", found->year);
         key.integer_value = 777;
         assert(catalog_linear_search(catalog, BOOK_FIELD_YEAR, key, &ctx) == NULL);
         assert(catalog_binary_search_iterative(catalog, BOOK_FIELD_YEAR,
@@ -86,6 +91,7 @@ int main(void)
         assert(catalog_binary_search_recursive(catalog, BOOK_FIELD_YEAR,
                                                key, &ctx) == NULL);
 
+        puts("  Missing year 777: all three searches returned NULL.");
         {
             SearchBenchmark benchmark;
             bool needs_sort = false;
@@ -101,6 +107,7 @@ int main(void)
                                              &benchmark, true, &needs_sort);
             assert(strategy == SEARCH_BINARY_ITERATIVE);
             assert(!needs_sort);
+            puts("  Strategy (teaching costs): already sorted -> iterative binary, no sort.");
 
             catalog_clear(catalog);
             assert(catalog_add(catalog, &a));
@@ -112,6 +119,7 @@ int main(void)
                                              &benchmark, false, &needs_sort);
             assert(strategy == SEARCH_BINARY_RECURSIVE);
             assert(needs_sort);
+            puts("  Strategy (teaching costs): unsorted -> recursive binary + sort.");
 
             benchmark.catalog_size = 999;
             needs_sort = true;
@@ -119,6 +127,7 @@ int main(void)
                                          &benchmark, true,
                                          &needs_sort) == SEARCH_LINEAR);
             assert(!needs_sort);
+            puts("  Mismatched benchmark catalog size: safe fallback to linear.");
         }
     }
 

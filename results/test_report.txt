@@ -1,0 +1,78 @@
+AUTOMATED TEST RESULTS
+Run started (UTC): 2026-12-23 08:43:21
++----------------------+--------+
+| Test suite           | Status |
++----------------------+--------+
+| test_hash            | PASS   |
+| test_sort            | PASS   |
+| test_engine          | PASS   |
+| test_search          | PASS   |
+| test_dcg             | PASS   |
+| test_integration     | PASS   |
++----------------------+--------+
+All 6 test suites passed.
+
+WHAT EACH SUITE TESTED / ACTUAL VERIFIED OUTCOMES
+
+
+--- test_hash (PASS) ---
+  Full table / duplicate: 3/3 occupied; A and D insertions rejected.
+  Delete A: A absent, C found at 12 (tombstones=1).
+  Update C: lookup returned new position 42.
+  Reuse tombstone: D inserted and found at 13.
+  Clear table: 0 keys, 0 tombstones, C absent.
+  Reinsert C after clear: found at 100.
+test_hash.c: PASS
+
+--- test_sort (PASS) ---
+  Executed 600 sort combinations (5 algorithms x 6 fields x 5 sizes x 4 patterns).
+  Sizes: 0, 1, 2, 7, 64; sorted, reverse, mixed and equal keys.
+  Verified ordering, preservation of records, timing and reset counters.
+  Verified swaps: insertion/merge variants have zero swaps; heap moves = 3*swaps.
+test_sort.c: PASS
+
+--- test_engine (PASS) ---
+  Duplicate ID and ISBN rejected; catalog still has 2 books.
+  K10 collision lookup: 2 probes, 1 collisions.
+  After deleting K8: K10 still found, 1 tombstone, 2 probes.
+  Deleted K8 lookup: NOT FOUND, 3 probes.
+  Sort by title: first title is Alpha.
+  Delete / CSV save-load: 1 record restored; ISBN-B found.
+  Add after normal and empty sort: new ISBN found, no capacity failure.
+  Malformed CSV rejected; original 1 record retained.
+  CSV quoted title restored: C, a "guide".
+  Seeded generation run twice: 100 records (seed 2026).
+  Clear catalog: 0 records, no data.
+test_engine.c: PASS
+
+--- test_search (PASS) ---
+  Empty catalog: all three searches return NULL; 0 comparisons.
+  Linear match: year 2005, 1 comparison(s).
+  Unsorted binary lookup: iterative and recursive refused.
+  Sorted duplicate-year lookup: both returned first match, year 2005.
+  Missing year 777: all three searches returned NULL.
+  Strategy (teaching costs): already sorted -> iterative binary, no sort.
+  Strategy (teaching costs): unsorted -> recursive binary + sort.
+  Mismatched benchmark catalog size: safe fallback to linear.
+test_search.c: PASS
+
+--- test_dcg (PASS) ---
+  Budget 5: exact optimum=7, matches brute force.
+  Budget 50: Greedy=160, D&C=220 (matches brute-force optimum).
+  Selected books: greedy 1+2 (160), D&C 2+3 (220).
+  Custom budget 40: exact demand=180, picks books 1+3.
+  Negative budget: both traced algorithms rejected input.
+  Empty items and zero budget: both algorithms returned demand 0.
+  Zero budget with free books: demand=12, selected=2.
+  300 random cases: exact D&C equals brute force; greedy never exceeded it.
+  Verified traced selections: cost <= budget, total demand and count agree.
+test_dcg.c: PASS
+
+--- test_integration (PASS) ---
+  Generate: 40 books (seed 314159).
+  Remove first book: 39 remain; removed ISBN not found.
+  Sort by year: ordering and all 39 ISBN positions verified.
+  Save and reload CSV: 39 records; all ISBN lookups match.
+test_integration.c: PASS
+
+A PASS covers the assertions that ran, not every possible input.

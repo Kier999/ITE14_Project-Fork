@@ -44,6 +44,8 @@ int main(void)
     assert(!catalog_add(catalog, &duplicate_id));
     assert(!catalog_add(catalog, &duplicate_isbn));
     assert(catalog_size(catalog) == 2);
+    printf("  Duplicate ID and ISBN rejected; catalog still has %zu books.\n",
+           catalog_size(catalog));
 
     assert(catalog_find_by_isbn(catalog, "ISBN-A") == catalog_get(catalog, 0));
     assert(catalog_find_by_isbn(catalog, "ISBN-B") == catalog_get(catalog, 1));
@@ -63,13 +65,18 @@ int main(void)
         assert(catalog_find_by_isbn_with_stats(colliding, "K10", &stats) != NULL);
         assert(stats.capacity == 17 && stats.occupied == 2);
         assert(stats.probes == 2 && stats.collisions == 1);
+        printf("  K10 collision lookup: %llu probes, %llu collisions.\n",
+               stats.probes, stats.collisions);
         assert(catalog_find_by_isbn_with_stats(colliding, "K8", &stats) != NULL);
         assert(stats.probes == 1 && stats.collisions == 0);
         assert(catalog_remove_by_id(colliding, 98));
         assert(catalog_find_by_isbn_with_stats(colliding, "K10", &stats) != NULL);
         assert(stats.probes == 2 && stats.collisions == 1 && stats.tombstones == 1);
+        printf("  After deleting K8: K10 still found, %zu tombstone, %llu probes.\n",
+               stats.tombstones, stats.probes);
         assert(catalog_find_by_isbn_with_stats(colliding, "K8", &stats) == NULL);
         assert(stats.probes == 3 && stats.collisions == 2);
+        printf("  Deleted K8 lookup: NOT FOUND, %llu probes.\n", stats.probes);
         catalog_destroy(colliding);
     }
 
@@ -77,6 +84,7 @@ int main(void)
     assert(catalog_sort(catalog, BOOK_FIELD_TITLE, SORT_QUICK, &ctx));
     assert(catalog_sorted_field(catalog) == BOOK_FIELD_TITLE);
     assert(strcmp(catalog_get(catalog, 0)->title, "Alpha") == 0);
+    printf("  Sort by title: first title is %s.\n", catalog_get(catalog, 0)->title);
     assert(catalog_find_by_isbn(catalog, "ISBN-A") != NULL);
     assert(catalog_find_by_isbn(catalog, "ISBN-B") != NULL);
 
@@ -90,6 +98,7 @@ int main(void)
     assert(catalog_load_csv(loaded, "build/test_engine_catalog.csv"));
     assert(catalog_size(loaded) == 1);
     assert(catalog_find_by_isbn(loaded, "ISBN-B") != NULL);
+    printf("  Delete / CSV save-load: %zu record restored; ISBN-B found.\n", catalog_size(loaded));
 
     /* Regression: adding right after sort must not write past capacity. */
     {
@@ -103,6 +112,8 @@ int main(void)
         assert(catalog_add(catalog, &c));
         assert(catalog_find_by_isbn(catalog, "ISBN-C") != NULL);
 
+        puts("  Add after normal and empty sort: new ISBN found, no capacity failure.");
+
         /* Malformed CSV must not replace the current catalog. */
         FILE *bad = fopen("build/test_engine_catalog.csv", "w");
         assert(bad != NULL);
@@ -112,6 +123,7 @@ int main(void)
         assert(!catalog_load_csv(catalog, "build/test_engine_catalog.csv"));
         assert(catalog_size(catalog) == 1);
         assert(catalog_find_by_isbn(catalog, "ISBN-C") != NULL);
+        printf("  Malformed CSV rejected; original %zu record retained.\n", catalog_size(catalog));
 
         /* Commas and escaped quotation marks round-trip. */
         Book quoted = make_book(4, "ISBN-D", "C, a \"guide\"", 2024, 10.0);
@@ -119,6 +131,8 @@ int main(void)
         assert(catalog_save_csv(catalog, "build/test_engine_catalog.csv"));
         assert(catalog_load_csv(loaded, "build/test_engine_catalog.csv"));
         assert(strcmp(catalog_find_by_isbn(loaded, "ISBN-D")->title, quoted.title) == 0);
+        printf("  CSV quoted title restored: %s.\n",
+               catalog_find_by_isbn(loaded, "ISBN-D")->title);
     }
 
     assert(catalog_generate_random(catalog, 100, 2026u));
@@ -126,10 +140,12 @@ int main(void)
     assert(catalog_sorted_field(catalog) == BOOK_FIELD_NONE);
     assert(catalog_generate_random(catalog, 100, 2026u));
     assert(catalog_size(catalog) == 100);
+    printf("  Seeded generation run twice: %zu records (seed 2026).\n", catalog_size(catalog));
 
     catalog_clear(catalog);
     assert(catalog_size(catalog) == 0);
     assert(catalog_data(catalog) == NULL);
+    printf("  Clear catalog: %zu records, no data.\n", catalog_size(catalog));
     assert(catalog_sorted_field(catalog) == BOOK_FIELD_NONE);
 
     catalog_destroy(catalog);

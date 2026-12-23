@@ -15,6 +15,7 @@ int main(void)
 
     assert(catalog_generate_random(catalog, 40, 314159u));
     assert(catalog_size(catalog) == 40);
+    printf("  Generate: %zu books (seed 314159).\n", catalog_size(catalog));
 
     {
         const Book *first = catalog_get(catalog, 0);
@@ -27,6 +28,7 @@ int main(void)
         assert(catalog_remove_by_id(catalog, first->book_id));
         assert(catalog_size(catalog) == 39);
         assert(catalog_find_by_isbn(catalog, first_isbn) == NULL);
+        printf("  Remove first book: %zu remain; removed ISBN not found.\n", catalog_size(catalog));
     }
 
     assert(catalog_sort(catalog, BOOK_FIELD_YEAR, SORT_MERGE_RECURSIVE,
@@ -46,6 +48,7 @@ int main(void)
         }
     }
 
+    printf("  Sort by year: ordering and all %zu ISBN positions verified.\n", catalog_size(catalog));
     assert(catalog_save_csv(catalog, "build/test_integration.csv"));
     assert(catalog_load_csv(copy, "build/test_integration.csv"));
     assert(catalog_size(copy) == catalog_size(catalog));
@@ -60,6 +63,7 @@ int main(void)
         }
     }
 
+    printf("  Save and reload CSV: %zu records; all ISBN lookups match.\n", catalog_size(copy));
     catalog_destroy(copy);
     catalog_destroy(catalog);
     puts("test_integration.c: PASS");

@@ -1,4 +1,5 @@
 #include "bench.h"
+#include "edge_cases.h"
 #include "dcg.h"
 #include "engine.h"
 #include "hash.h"
@@ -87,6 +88,8 @@ static void print_menu(void)
         "13 Run benchmarks and export datasets",
         "14 Open benchmark datasets/results",
         "15 Presentation benchmark evidence",
+        "16 Edge case demonstration",
+        "17 View last automated test report",
         "0  Exit"
     };
     size_t i;
@@ -1319,8 +1322,52 @@ static void defense_evidence_menu(void)
     }
 }
 
-int main(void)
+static void edge_case_menu(void)
 {
+    menu_border(52);
+    menu_line(52, "EDGE CASE DEMONSTRATION");
+    menu_border(52);
+    menu_line(52, "1 Sorting: empty, single, sorted, reverse, ties");
+    menu_line(52, "2 Catalog, validation and searching");
+    menu_line(52, "3 Hashing: collisions, tombstones, full table");
+    menu_line(52, "4 DCG: zero, insufficient, negative budgets");
+    menu_line(52, "5 Run all edge cases");
+    menu_line(52, "0 Back");
+    menu_border(52);
+    int choice = read_int("Choose an example group: ");
+    if (choice == 0) return;
+    if (choice < EDGE_SORTING || choice > EDGE_ALL) {
+        puts("Invalid edge case choice.");
+        return;
+    }
+    (void)edge_cases_run((EdgeCaseGroup)choice);
+}
+
+/* Read the saved report rather than invoking shell commands from the app. */
+static void view_test_report(void)
+{
+    FILE *report = fopen("results/test_report.txt", "r");
+    char line[512];
+    if (report == NULL) {
+        puts("No saved test report. Run 'make test' from the project root.");
+        return;
+    }
+    puts("\nLAST SAVED AUTOMATED TEST REPORT");
+    puts("This is the last test run, not a new run. Run make test to refresh it.");
+    while (fgets(line, sizeof(line), report) != NULL)
+        fputs(line, stdout);
+    if (ferror(report)) puts("\nCould not finish reading the test report.");
+    fclose(report);
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc == 2 && strcmp(argv[1], "--edge-cases") == 0)
+        return edge_cases_run(EDGE_ALL) ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (argc != 1) {
+        fprintf(stderr, "Usage: %s [--edge-cases]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
     Catalog *catalog = catalog_create();
     int choice;
 
@@ -1426,6 +1473,12 @@ int main(void)
                 break;
             case 15:
                 defense_evidence_menu();
+                break;
+            case 16:
+                edge_case_menu();
+                break;
+            case 17:
+                view_test_report();
                 break;
             default:
                 puts("Invalid choice.");

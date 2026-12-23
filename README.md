@@ -277,3 +277,36 @@ The benchmark also prints the total CPU time for the entire benchmark run
 `make bench` or option 13 still overwrites the named benchmark outputs,
 so commit or copy a run before rerunning if you need its exact historical
 measurements.
+
+
+### Edge case demonstration (option 16)
+
+Select option 16 and choose sorting, catalog/search validation, hashing,
+acquisition, or all examples. Each case shows the expected result, actual
+function output, explanation, source function, and PASS/FAIL. All examples
+operate on scratch data, not your active catalog or benchmark CSVs.
+The intentionally invalid CSV fixture is `data/edge_invalid_catalog.csv`;
+it contains a valid first book and a duplicate ID in the second row, so
+the import must be rejected and the scratch catalog preserved.
+
+Run `make edge` to execute all demonstrations from the terminal; it returns
+a nonzero status if any demonstrated case fails. `make test` still runs the
+six original automated test suites. The implementation lives in
+`src/edge_cases.c`, using the existing functions from sort.c, search.c,
+engine.c, hash.c, and dcg.c. The demo does not change the algorithms,
+measurement CSVs, or their schemas. It also explains that checkout and
+multiple-copy bounded knapsack are outside the current system's scope.
+
+
+### Detailed automated test report (option 17)
+
+Run `make test` in the project root. It runs the six existing test
+executables, prints their real exit status plus observations printed after
+assertions, and saves the output to `results/test_report.txt`. The sorting
+suite reports the number of combinations tested; DCG reports its
+brute-force cross-checks and the actual three-book counterexample.
+A failed test still produces a report and a nonzero exit status.
+Select option 17 to read the last saved report inside the catalog system.
+The report has a UTC run timestamp; rerun `make test` after changing the
+code. `make clean` preserves it along with the benchmark CSVs.
+The edge case demonstration (option 16 or `make edge`) is separate.

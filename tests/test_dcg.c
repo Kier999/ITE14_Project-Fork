@@ -63,6 +63,7 @@ int main(void)
     dc = dc_acquisition(standard, 3, 5);
     assert(dc.value == brute_force(standard, 3, 5));
     assert(dc.value == 7);
+    printf("  Budget 5: exact optimum=%d, matches brute force.\n", dc.value);
 
     greedy = greedy_acquisition(counterexample, 3, 50);
     dc = dc_acquisition(counterexample, 3, 50);
@@ -70,6 +71,8 @@ int main(void)
     assert(dc.value == 220);
     assert(greedy.value == 160);
     assert(greedy.value < dc.value);
+    printf("  Budget 50: Greedy=%d, D&C=%d (matches brute-force optimum).\n",
+           greedy.value, dc.value);
     {
         bool g[3], d[3];
         AcquisitionResult traced_g, traced_d;
@@ -78,13 +81,17 @@ int main(void)
         assert(g[0] && g[1] && !g[2]);
         assert(!d[0] && d[1] && d[2]);
         assert(traced_g.value == 160 && traced_d.value == 220);
+        printf("  Selected books: greedy 1+2 (%d), D&C 2+3 (%d).\n",
+               traced_g.value, traced_d.value);
         assert(greedy_acquisition_selected(counterexample, 3, 40, g, &traced_g));
         assert(dc_acquisition_selected(counterexample, 3, 40, d, &traced_d));
         assert(g[0] && g[1] && !g[2]);
         assert(d[0] && !d[1] && d[2]);
         assert(traced_d.value == 180);
+        printf("  Custom budget 40: exact demand=%d, picks books 1+3.\n", traced_d.value);
         assert(!greedy_acquisition_selected(counterexample, 3, -1, g, &traced_g));
         assert(!dc_acquisition_selected(counterexample, 3, -1, d, &traced_d));
+        puts("  Negative budget: both traced algorithms rejected input.");
     }
 
 
@@ -92,6 +99,7 @@ int main(void)
     assert(greedy_acquisition(NULL, 0, 50).value == 0);
     assert(dc_acquisition(counterexample, 3, 0).value == 0);
     assert(greedy_acquisition(counterexample, 3, 0).value == 0);
+    puts("  Empty items and zero budget: both algorithms returned demand 0.");
 
     {
         AcquisitionItem free_items[] = {{0, 5}, {0, 7}, {1, 9}};
@@ -105,6 +113,8 @@ int main(void)
         assert(d[0] && d[1] && !d[2]);
         verify_selected(free_items, 3, 0, g, traced_g);
         verify_selected(free_items, 3, 0, d, traced_d);
+        printf("  Zero budget with free books: demand=%d, selected=%zu.\n",
+               traced_d.value, traced_d.selected_count);
 
     }
 
@@ -145,6 +155,8 @@ int main(void)
             verify_selected(items, count, budget, g, traced_g);
             verify_selected(items, count, budget, d, traced_d);
         }
+        printf("  %d random cases: exact D&C equals brute force; greedy never exceeded it.\n", round);
+        puts("  Verified traced selections: cost <= budget, total demand and count agree.");
     }
 
     /* The recursive version now reports which items it chose. */

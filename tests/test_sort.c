@@ -254,6 +254,7 @@ int main(void)
     size_t f;
     size_t a;
     size_t s;
+    size_t completed = 0;
 
     srand((unsigned int)time(NULL));
 
@@ -264,10 +265,16 @@ int main(void)
                 run_case(sizes[s], 2, fields[f], algorithms[a]);
                 run_case(sizes[s], 3, fields[f], algorithms[a]);
                 run_case(sizes[s], 4, fields[f], algorithms[a]);
+                completed += 4;
             }
         }
     }
 
+    printf("  Executed %zu sort combinations (5 algorithms x 6 fields x 5 sizes x 4 patterns).\n",
+           completed);
+    puts("  Sizes: 0, 1, 2, 7, 64; sorted, reverse, mixed and equal keys.");
+    puts("  Verified ordering, preservation of records, timing and reset counters.");
+    puts("  Verified swaps: insertion/merge variants have zero swaps; heap moves = 3*swaps.");
     puts("test_sort.c: PASS");
     return 0;
 }
